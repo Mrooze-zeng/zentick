@@ -354,11 +354,29 @@ export const ChartPanel: React.FC<ChartPanelProps> = ({
     }
   }, [quote?.price, quote?.updatedAt, symbol, interval]);
 
+  const dayHigh =
+    quote && quote.high > 0
+      ? quote.high
+      : bars.length > 0
+        ? Math.max(...bars.map((b) => b.high))
+        : null;
+  const dayLow =
+    quote && quote.low > 0
+      ? quote.low
+      : bars.length > 0
+        ? Math.min(...bars.map((b) => b.low))
+        : null;
+  const prevClose = quote?.prevClose && quote.prevClose > 0 ? quote.prevClose : null;
+  const dayHighPct =
+    dayHigh !== null && prevClose ? ((dayHigh - prevClose) / prevClose) * 100 : null;
+  const dayLowPct =
+    dayLow !== null && prevClose ? ((dayLow - prevClose) / prevClose) * 100 : null;
+
   return (
     <section className="flex-1 min-h-[260px] flex flex-col bg-[#0d121c] border-b border-slate-800/90">
       {/* Toolbar */}
-      <div className="h-9 shrink-0 px-3 bg-[#101520] border-b border-slate-800/80 flex items-center justify-between gap-2 select-none">
-        <div className="flex items-center gap-1">
+      <div className="h-9 shrink-0 px-3 bg-[#101520] border-b border-slate-800/80 flex items-center justify-between gap-2 select-none overflow-x-auto">
+        <div className="flex items-center gap-1 shrink-0">
           {INTERVALS.map((item) => (
             <button
               key={item.key}
@@ -374,31 +392,7 @@ export const ChartPanel: React.FC<ChartPanelProps> = ({
           ))}
         </div>
 
-        <div className="flex items-center gap-3 text-[11px]">
-          {hoverInfo && (
-            <div className="hidden lg:flex items-center gap-2 tabular-nums px-2 py-0.5 rounded bg-[#0b0e14] border border-slate-800">
-              {interval !== 'intraday' && hoverInfo.open !== undefined && (
-                <>
-                  <span className="text-slate-400">
-                    开 <b className="text-slate-200">{formatPrice(hoverInfo.open, quote?.market)}</b>
-                  </span>
-                  <span className="text-slate-400">
-                    高 <b className="text-slate-200">{formatPrice(hoverInfo.high, quote?.market)}</b>
-                  </span>
-                  <span className="text-slate-400">
-                    低 <b className="text-slate-200">{formatPrice(hoverInfo.low, quote?.market)}</b>
-                  </span>
-                </>
-              )}
-              <span className="text-slate-400">
-                价 <b className="text-slate-100">{formatPrice(hoverInfo.price, quote?.market)}</b>
-              </span>
-              <span className={`font-bold ${getChangeTextClass(hoverInfo.changePct, colorScheme)}`}>
-                {formatPct(hoverInfo.changePct)}
-              </span>
-            </div>
-          )}
-
+        <div className="flex items-center gap-3 text-[11px] shrink-0">
           <button
             onClick={() => setPercentAxis((v) => !v)}
             title="切换右侧纵轴为价格或涨跌幅百分比"
@@ -412,7 +406,7 @@ export const ChartPanel: React.FC<ChartPanelProps> = ({
           </button>
 
           {interval === 'intraday' ? (
-            <div className="flex items-center gap-2.5 text-slate-400">
+            <div className="hidden sm:flex items-center gap-2.5 text-slate-400">
               <span className="flex items-center gap-1">
                 <span className="w-2.5 h-0.5 bg-sky-400 inline-block" /> 分时价
               </span>
@@ -442,6 +436,82 @@ export const ChartPanel: React.FC<ChartPanelProps> = ({
           <span className="text-slate-500 hidden sm:inline">K线源: {getSourceLabel(source)}</span>
         </div>
       </div>
+
+      {/* Intraday High / Low & Crosshair Info Strip */}
+      {(dayHigh !== null || dayLow !== null || hoverInfo) && (
+        <div className="shrink-0 px-3 py-1 bg-[#0d121c] border-b border-slate-800/60 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-[11px] tabular-nums select-none">
+          <div className="flex items-center gap-3">
+            {dayHigh !== null && (
+              <span className="text-slate-400">
+                当日最高{' '}
+                <b
+                  className={
+                    dayHighPct !== null
+                      ? getChangeTextClass(dayHighPct, colorScheme)
+                      : 'text-slate-100'
+                  }
+                >
+                  {formatPrice(dayHigh, quote?.market)}
+                </b>
+                {dayHighPct !== null && (
+                  <span className={`ml-1 text-[10px] ${getChangeTextClass(dayHighPct, colorScheme)}`}>
+                    ({formatPct(dayHighPct)})
+                  </span>
+                )}
+              </span>
+            )}
+            {dayLow !== null && (
+              <span className="text-slate-400">
+                当日最低{' '}
+                <b
+                  className={
+                    dayLowPct !== null
+                      ? getChangeTextClass(dayLowPct, colorScheme)
+                      : 'text-slate-100'
+                  }
+                >
+                  {formatPrice(dayLow, quote?.market)}
+                </b>
+                {dayLowPct !== null && (
+                  <span className={`ml-1 text-[10px] ${getChangeTextClass(dayLowPct, colorScheme)}`}>
+                    ({formatPct(dayLowPct)})
+                  </span>
+                )}
+              </span>
+            )}
+          </div>
+
+          {hoverInfo ? (
+            <div className="flex items-center gap-2 px-2 py-0.5 rounded bg-[#101520] border border-slate-800">
+              {interval !== 'intraday' && hoverInfo.open !== undefined && (
+                <>
+                  <span className="text-slate-400">
+                    开 <b className="text-slate-200">{formatPrice(hoverInfo.open, quote?.market)}</b>
+                  </span>
+                  <span className="text-slate-400">
+                    高 <b className="text-slate-200">{formatPrice(hoverInfo.high, quote?.market)}</b>
+                  </span>
+                  <span className="text-slate-400">
+                    低 <b className="text-slate-200">{formatPrice(hoverInfo.low, quote?.market)}</b>
+                  </span>
+                </>
+              )}
+              <span className="text-slate-400">
+                价 <b className="text-slate-100">{formatPrice(hoverInfo.price, quote?.market)}</b>
+              </span>
+              <span className={`font-bold ${getChangeTextClass(hoverInfo.changePct, colorScheme)}`}>
+                {formatPct(hoverInfo.changePct)}
+              </span>
+            </div>
+          ) : (
+            prevClose !== null && (
+              <span className="text-slate-500 hidden sm:inline">
+                昨收 <span className="text-slate-300">{formatPrice(prevClose, quote?.market)}</span>
+              </span>
+            )
+          )}
+        </div>
+      )}
 
       {/* Chart Canvas */}
       <div className="relative flex-1 min-h-0">

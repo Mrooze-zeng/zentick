@@ -684,21 +684,47 @@ export const DesktopWidget: React.FC<DesktopWidgetProps> = ({ onExitWebPreview }
                     </span>
                   </div>
                 ) : (
-                  trendSvg && (
-                    <div className="flex items-center gap-2 text-[9px] tabular-nums">
-                      <span className={getChangeTextClass(trendSvg.maxPct, colorScheme)}>
-                        高 {formatPct(trendSvg.maxPct)}
-                      </span>
-                      <span className={getChangeTextClass(trendSvg.minPct, colorScheme)}>
-                        低 {formatPct(trendSvg.minPct)}
-                      </span>
-                      {chartInterval !== 'intraday' && (
-                        <span className={`font-semibold ${getChangeTextClass(trendSvg.rangePct, colorScheme)}`}>
-                          区间 {formatPct(trendSvg.rangePct)}
+                  <div className="flex items-center gap-2 text-[9px] tabular-nums">
+                    {(selectedQuote.high > 0 || trendSvg) && (
+                      <span
+                        className={getChangeTextClass(
+                          (selectedQuote.high > 0 ? selectedQuote.high : trendSvg!.maxP) -
+                            (selectedQuote.prevClose || selectedQuote.price),
+                          colorScheme
+                        )}
+                      >
+                        <span className="text-slate-400 mr-0.5">高</span>
+                        <span className="font-semibold">
+                          {formatPrice(
+                            selectedQuote.high > 0 ? selectedQuote.high : trendSvg!.maxP,
+                            selectedQuote.market
+                          )}
                         </span>
-                      )}
-                    </div>
-                  )
+                      </span>
+                    )}
+                    {(selectedQuote.low > 0 || trendSvg) && (
+                      <span
+                        className={getChangeTextClass(
+                          (selectedQuote.low > 0 ? selectedQuote.low : trendSvg!.minP) -
+                            (selectedQuote.prevClose || selectedQuote.price),
+                          colorScheme
+                        )}
+                      >
+                        <span className="text-slate-400 mr-0.5">低</span>
+                        <span className="font-semibold">
+                          {formatPrice(
+                            selectedQuote.low > 0 ? selectedQuote.low : trendSvg!.minP,
+                            selectedQuote.market
+                          )}
+                        </span>
+                      </span>
+                    )}
+                    {chartInterval !== 'intraday' && trendSvg && (
+                      <span className={`font-semibold ${getChangeTextClass(trendSvg.rangePct, colorScheme)}`}>
+                        区间 {formatPct(trendSvg.rangePct)}
+                      </span>
+                    )}
+                  </div>
                 )}
               </div>
 
