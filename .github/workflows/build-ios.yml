@@ -1,10 +1,10 @@
-name: Build ZenTick iOS (Manual)
+name: Build ZenTick iOS (Unsigned IPA)
 
 on:
   workflow_dispatch:
 
 jobs:
-  build-ios:
+  build-ios-ipa:
     runs-on: macos-latest
 
     steps:
@@ -16,10 +16,10 @@ jobs:
         with:
           node-version: 22
 
-      - name: Setup Rust stable with iOS targets
+      - name: Setup Rust stable with iOS arm64 target
         uses: dtolnay/rust-toolchain@stable
         with:
-          targets: aarch64-apple-ios,aarch64-apple-ios-sim
+          targets: aarch64-apple-ios
 
       - name: Rust cache
         uses: Swatinem/rust-cache@v2
@@ -31,14 +31,43 @@ jobs:
           npm install
           npm --prefix client install
 
-      - name: Initialize & build unsigned iOS app
-        run: |
-          npx tauri ios init --ci
-          npx tauri ios build --debug --target aarch64-sim
+      - name: Build React client
+        run: npm run build:client
 
-      - name: Upload iOS simulator app bundle
+      - name: Initialize Tauri iOS project
+        run: npx tauri ios init --ci
+
+      - name: Build unsigned arm64 iOS app (no Apple Developer account required)
+        run: |
+          PROJ=$(find src-tauri/gen/apple -maxdepth 2 -name "*.xcodeproj" | head -n 1)
+          echo "Using Xcode project: $PROJ"
+          SCHEME=$(xcodebuild -list -project "$PROJ" | awk '/Schemes:/{flag=1;next} flag && NF{print $1; exit}')
+          echo "Using scheme: $SCHEME"
+          xcodebuild \
+            -project "$PROJ" \
+            -scheme "$SCHEME" \
+            -configuration release \
+            -sdk iphoneos \
+            -arch arm64 \
+            -derivedDataPath src-tauri/gen/apple/build-unsigned \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            build
+
+      - name: Package unsigned .ipa for Sideloadly / AltStore
+        run: |
+          mkdir -p Payload release
+          APP_PATH=$(find src-tauri/gen/apple/build-unsigned/Build/Products -name "*.app" -type d | head -n 1)
+          echo "Packaging app: $APP_PATH"
+          cp -R "$APP_PATH" Payload/
+          VER=$(node -p "require('./package.json').version")
+          zip -qr "release/ZenTick-$VER-ios-unsigned.ipa" Payload
+          ls -lh release/
+
+      - name: Upload unsigned iOS IPA artifact
         uses: actions/upload-artifact@v4
         with:
-          name: ZenTick-iOS-Simulator
+          name: ZenTick-iOS-Unsigned-IPA
           path: |
-            src-tauri/gen/apple/build/arm64-sim/*.app
+            release/*.ipa
