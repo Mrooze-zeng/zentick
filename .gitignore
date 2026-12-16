@@ -1,0 +1,10 @@
+node_modules/
+server/node_modules/
+client/node_modules/
+server/dist/
+client/dist/
+release/
+.electron-win/
+.user-prefs.json
+server/.user-prefs.json
+*.log

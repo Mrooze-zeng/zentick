@@ -1,0 +1,82 @@
+{
+  "name": "zentick",
+  "version": "1.0.0",
+  "description": "ZenTick — HK, US & CN A-Share Real-Time Stock Terminal & Floating Desktop Capsule",
+  "author": "Mrooze-zeng",
+  "license": "MIT",
+  "homepage": "https://github.com/Mrooze-zeng/zentick",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Mrooze-zeng/zentick.git"
+  },
+  "private": true,
+  "main": "electron/main.cjs",
+  "scripts": {
+    "install:all": "npm install && npm --prefix server install && npm --prefix client install",
+    "setup:win-electron": "bash scripts/setup-win-electron.sh",
+    "dev:server": "npm --prefix server run dev",
+    "dev:client": "npm --prefix client run dev",
+    "dev:web": "concurrently -n SERVER,CLIENT -c cyan,green \"npm run dev:server\" \"npm run dev:client\"",
+    "dev": "concurrently -n SERVER,CLIENT,ELECTRON -c cyan,green,yellow \"npm run dev:server\" \"npm run dev:client\" \"wait-on http://127.0.0.1:5173 http://127.0.0.1:3001/api/health && bash scripts/run-electron.sh\"",
+    "dev:widget": "concurrently -n SERVER,CLIENT,WIDGET -c cyan,green,magenta \"npm run dev:server\" \"npm run dev:client\" \"wait-on http://127.0.0.1:5173 http://127.0.0.1:3001/api/health && bash scripts/run-electron.sh --widget\"",
+    "build:server": "npm --prefix server run build",
+    "build:client": "npm --prefix client run build",
+    "build": "npm run build:server && npm run build:client",
+    "dist:win": "npm run build && electron-builder --win --publish never",
+    "start:electron": "electron ."
+  },
+  "build": {
+    "appId": "com.zentick.app",
+    "productName": "ZenTick",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "electron/**/*",
+      "client/dist/**/*",
+      "assets/icon.png",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "server/dist",
+        "to": "server/dist"
+      },
+      {
+        "from": "server/node_modules",
+        "to": "server/node_modules"
+      },
+      {
+        "from": "server/package.json",
+        "to": "server/package.json"
+      }
+    ],
+    "win": {
+      "icon": "assets/icon.png",
+      "target": [
+        {
+          "target": "portable",
+          "arch": ["x64"]
+        },
+        {
+          "target": "nsis",
+          "arch": ["x64"]
+        }
+      ]
+    },
+    "portable": {
+      "artifactName": "ZenTick-Portable-${version}-win-x64.exe"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "artifactName": "ZenTick-Setup-${version}-win-x64.exe"
+    }
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.2",
+    "electron": "^35.1.5",
+    "electron-builder": "^25.1.8",
+    "wait-on": "^8.0.3"
+  }
+}

@@ -1,0 +1,31 @@
+name: CI Build & Typecheck
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install server & client dependencies
+        run: |
+          npm --prefix server install
+          npm --prefix client install
+
+      - name: Build server (TypeScript)
+        run: npm run build:server
+
+      - name: Type-check & build client (Vite)
+        run: npm run build:client
