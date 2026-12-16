@@ -7,23 +7,29 @@ import {
 } from '../services/desktopBridge';
 
 const DISMISSED_KEY = 'zentick:dismissedRelease';
-const WEB_CURRENT_VERSION = '2.2.0';
+const WEB_APP_VERSION = '2.2.1';
 
-function parseSemver(v: string): [number, number, number] {
-  const clean = v.trim().replace(/^v/i, '').split('-')[0];
-  const [a = 0, b = 0, c = 0] = clean.split('.').map((n) => Number(n) || 0);
-  return [a, b, c];
+function detectWebPlatform(): { label: string; matchAsset: (name: string) => boolean } {
+  const ua = navigator.userAgent.toLowerCase();
+  if (ua.includes('iphone') || ua.includes('ipad') || ua.includes('ipod')) {
+    return { label: 'iOS', matchAsset: (n) => n.endsWith('.ipa') };
+  }
+  if (ua.includes('android')) {
+    return { label: 'Android', matchAsset: (n) => n.endsWith('.apk') };
+  }
+  if (ua.includes('windows')) {
+    return {
+      label: 'Windows',
+      matchAsset: (n) => (n.includes('setup') && n.endsWith('.exe')) || n.endsWith('.exe'),
+    };
+  }
+  if (ua.includes('mac')) {
+    return { label: 'macOS', matchAsset: (n) => n.endsWith('.dmg') };
+  }
+  return { label: 'Web', matchAsset: () => false };
 }
 
-function isNewer(latest: string, current: string): boolean {
-  const [la, lb, lc] = parseSemver(latest);
-  const [ca, cb, cc] = parseSemver(current);
-  if (la !== ca) return la > ca;
-  if (lb !== cb) return lb > cb;
-  return lc > cc;
-}
-
-async function fetchGithubReleaseWeb(): Promise<UpdateInfo | null> {
+async function fetchManualWebReleaseInfo(): Promise<UpdateInfo | null> {
   try {
     const res = await fetch('https://api.github.com/repos/Mrooze-zeng/zentick/releases/latest', {
       headers: { Accept: 'application/vnd.github+json' },
@@ -39,22 +45,17 @@ async function fetchGithubReleaseWeb(): Promise<UpdateInfo | null> {
     };
     const tag = json.tag_name || '';
     const latestVersion = tag.replace(/^v/i, '');
-    const ua = navigator.userAgent.toLowerCase();
+    const plat = detectWebPlatform();
     const assets = json.assets || [];
-    let picked = assets.find((a) =>
-      ua.includes('android')
-        ? a.name.toLowerCase().endsWith('.apk')
-        : a.name.toLowerCase().includes('setup') && a.name.toLowerCase().endsWith('.exe')
-    );
-    if (!picked && !ua.includes('android')) {
-      picked = assets.find((a) => a.name.toLowerCase().endsWith('.exe'));
-    }
+    const picked = assets.find((a) => plat.matchAsset(a.name.toLowerCase()));
 
     return {
-      hasUpdate: Boolean(latestVersion) && isNewer(latestVersion, WEB_CURRENT_VERSION),
-      currentVersion: WEB_CURRENT_VERSION,
-      latestVersion,
-      releaseName: json.name || tag,
+      // PWA auto-updates from GitHub Pages; never nag with native binary update badges
+      hasUpdate: false,
+      platform: 'pwa',
+      currentVersion: WEB_APP_VERSION,
+      latestVersion: latestVersion || WEB_APP_VERSION,
+      releaseName: json.name || tag || `v${WEB_APP_VERSION}`,
       releaseNotes: json.body || '',
       htmlUrl: json.html_url || 'https://github.com/Mrooze-zeng/zentick/releases/latest',
       downloadUrl: picked?.browser_download_url || null,
@@ -67,44 +68,96 @@ async function fetchGithubReleaseWeb(): Promise<UpdateInfo | null> {
 }
 
 export function useAppUpdater() {
+  const tauriMode = isTauriApp();
   const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null);
+  const [pwaReloadReady, setPwaReloadReady] = useState(false);
   const [dismissed, setDismissed] = useState(false);
   const [checking, setChecking] = useState(false);
   const [updating, setUpdating] = useState(false);
   const [progress, setProgress] = useState<UpdateProgress | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  const checkForUpdate = useCallback(async (manual = false) => {
-    setChecking(true);
-    setError(null);
-    try {
-      const info = isTauriApp()
-        ? await desktopBridge.checkUpdate()
-        : await fetchGithubReleaseWeb();
-      if (info) {
-        setUpdateInfo(info);
-        if (manual) {
-          setDismissed(false);
-        } else {
-          const prevDismissed = localStorage.getItem(DISMISSED_KEY);
-          if (prevDismissed === info.latestVersion) {
-            setDismissed(true);
+  const checkForUpdate = useCallback(
+    async (manual = false) => {
+      // In Web / PWA mode, skip automatic native-release nag; only query on manual click
+      if (!tauriMode && !manual) {
+        if ('serviceWorker' in navigator) {
+          navigator.serviceWorker.getRegistration().then((reg) => reg?.update()).catch(() => {});
+        }
+        return null;
+      }
+
+      setChecking(true);
+      setError(null);
+      try {
+        const info = tauriMode
+          ? await desktopBridge.checkUpdate()
+          : await fetchManualWebReleaseInfo();
+        if (info) {
+          setUpdateInfo(info);
+          if (manual) {
+            setDismissed(false);
+          } else {
+            const prevDismissed = localStorage.getItem(DISMISSED_KEY);
+            if (prevDismissed === info.latestVersion) {
+              setDismissed(true);
+            }
           }
         }
+        return info;
+      } catch (err) {
+        if (manual) {
+          setError(err instanceof Error ? err.message : String(err));
+        }
+        return null;
+      } finally {
+        setChecking(false);
       }
-      return info;
-    } catch (err) {
-      if (manual) {
-        setError(err instanceof Error ? err.message : String(err));
-      }
-      return null;
-    } finally {
-      setChecking(false);
-    }
-  }, []);
+    },
+    [tauriMode]
+  );
 
   useEffect(() => {
+    if (!tauriMode) {
+      // In Web / PWA mode, detect genuine Service Worker updates for the web app itself
+      if (!('serviceWorker' in navigator)) return;
+      let regRef: ServiceWorkerRegistration | null = null;
+      const onUpdateFound = () => {
+        const installing = regRef?.installing;
+        if (!installing) return;
+        installing.addEventListener('statechange', () => {
+          if (installing.state === 'installed' && navigator.serviceWorker.controller) {
+            setPwaReloadReady(true);
+            setUpdateInfo({
+              hasUpdate: true,
+              platform: 'pwa',
+              currentVersion: WEB_APP_VERSION,
+              latestVersion: '最新网页版',
+              releaseName: 'ZenTick PWA 新版本已就绪',
+              releaseNotes: '检测到最新的网页版更新，点击「立即更新」刷新页面即可体验最新版本。',
+              htmlUrl: 'https://github.com/Mrooze-zeng/zentick/releases/latest',
+              downloadUrl: null,
+              assetName: 'PWA 网页缓存更新',
+              publishedAt: '',
+            });
+          }
+        });
+      };
+      navigator.serviceWorker.getRegistration().then((reg) => {
+        if (!reg) return;
+        regRef = reg;
+        if (reg.waiting) {
+          setPwaReloadReady(true);
+        }
+        reg.addEventListener('updatefound', onUpdateFound);
+      });
+      return () => {
+        regRef?.removeEventListener('updatefound', onUpdateFound);
+      };
+    }
+
     const unsubAvail = desktopBridge.onUpdateAvailable((info) => {
+      if (!info.hasUpdate) return;
       setUpdateInfo(info);
       const prevDismissed = localStorage.getItem(DISMISSED_KEY);
       setDismissed(prevDismissed === info.latestVersion);
@@ -113,7 +166,6 @@ export function useAppUpdater() {
       setProgress(p);
     });
 
-    // Initial passive check 5s after mount
     const timer = setTimeout(() => {
       void checkForUpdate(false);
     }, 5000);
@@ -123,16 +175,19 @@ export function useAppUpdater() {
       unsubAvail();
       unsubProg();
     };
-  }, [checkForUpdate]);
+  }, [tauriMode, checkForUpdate]);
 
   const startUpdate = useCallback(async () => {
+    if (!tauriMode && pwaReloadReady) {
+      window.location.reload();
+      return;
+    }
     if (!updateInfo) return;
     setUpdating(true);
     setError(null);
     try {
       const result = await desktopBridge.performUpdate(updateInfo);
-      // On mobile/web where Rust returns the download URL instead of spawning installer
-      if (result && result.startsWith('http') && isTauriApp()) {
+      if (result && result.startsWith('http') && tauriMode) {
         window.open(result, '_blank', 'noopener,noreferrer');
       }
     } catch (err) {
@@ -140,7 +195,7 @@ export function useAppUpdater() {
     } finally {
       setUpdating(false);
     }
-  }, [updateInfo]);
+  }, [tauriMode, pwaReloadReady, updateInfo]);
 
   const dismissUpdate = useCallback(() => {
     if (updateInfo?.latestVersion) {
@@ -149,7 +204,9 @@ export function useAppUpdater() {
     setDismissed(true);
   }, [updateInfo]);
 
-  const showBadge = Boolean(updateInfo?.hasUpdate && !dismissed);
+  const showBadge = tauriMode
+    ? Boolean(updateInfo?.hasUpdate && !dismissed)
+    : Boolean(pwaReloadReady && !dismissed);
 
   return {
     updateInfo,

@@ -6,6 +6,7 @@ export interface WidgetAnimState {
 
 export interface UpdateInfo {
   hasUpdate: boolean;
+  platform: 'windows' | 'android' | 'ios' | 'macos' | 'linux' | 'pwa';
   currentVersion: string;
   latestVersion: string;
   releaseName: string;

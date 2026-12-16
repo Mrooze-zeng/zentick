@@ -12,6 +12,7 @@ const GITHUB_LATEST_RELEASE_URL: &str =
 #[serde(rename_all = "camelCase")]
 pub struct UpdateInfo {
     pub has_update: bool,
+    pub platform: String,
     pub current_version: String,
     pub latest_version: String,
     pub release_name: String,
@@ -95,10 +96,15 @@ pub async fn fetch_latest_release() -> Result<UpdateInfo, String> {
         .to_string();
 
     let (download_url, asset_name) = pick_platform_asset(&json);
-    let has_update = !latest_version.is_empty() && is_newer_version(&latest_version, &current_version);
+    let platform = current_platform_name().to_string();
+    // Only notify an update if this release actually provides a matching binary for the current OS
+    let has_update = !latest_version.is_empty()
+        && is_newer_version(&latest_version, &current_version)
+        && download_url.is_some();
 
     Ok(UpdateInfo {
         has_update,
+        platform,
         current_version,
         latest_version,
         release_name,
@@ -108,6 +114,34 @@ pub async fn fetch_latest_release() -> Result<UpdateInfo, String> {
         asset_name,
         published_at,
     })
+}
+
+fn current_platform_name() -> &'static str {
+    #[cfg(target_os = "windows")]
+    {
+        return "windows";
+    }
+    #[cfg(target_os = "android")]
+    {
+        return "android";
+    }
+    #[cfg(target_os = "ios")]
+    {
+        return "ios";
+    }
+    #[cfg(target_os = "macos")]
+    {
+        return "macos";
+    }
+    #[cfg(not(any(
+        target_os = "windows",
+        target_os = "android",
+        target_os = "ios",
+        target_os = "macos"
+    )))]
+    {
+        "linux"
+    }
 }
 
 fn pick_platform_asset(release_json: &Value) -> (Option<String>, Option<String>) {

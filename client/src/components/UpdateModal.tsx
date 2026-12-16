@@ -124,8 +124,23 @@ export const UpdateModal: React.FC<UpdateModalProps> = ({
                   )}
                 </>
               ) : (
-                <div className="py-3 text-center text-emerald-400 font-medium">
-                  当前已是最新版本，无需更新。
+                <div className="py-3 text-center space-y-2">
+                  <div className="text-emerald-400 font-medium">
+                    {info.platform === 'pwa'
+                      ? '当前网页版（PWA）已是最新，随发布自动同步。'
+                      : '当前已是最新版本，无需更新。'}
+                  </div>
+                  {info.platform === 'pwa' && info.downloadUrl && info.assetName && (
+                    <a
+                      href={info.downloadUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex items-center gap-1.5 px-3 py-1 rounded-md bg-sky-500/15 hover:bg-sky-500/25 border border-sky-500/30 text-sky-300 text-[11px]"
+                    >
+                      <ExternalLink className="w-3 h-3" />
+                      <span>下载本平台客户端（{info.assetName}）</span>
+                    </a>
+                  )}
                 </div>
               )}
             </>
