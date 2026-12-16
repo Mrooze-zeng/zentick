@@ -1,6 +1,9 @@
 name: Build ZenTick iOS (Unsigned IPA)
 
 on:
+  push:
+    tags:
+      - 'v*'
   workflow_dispatch:
 
 permissions:
@@ -100,7 +103,16 @@ jobs:
           path: |
             release/*.ipa
 
-      - name: Attach unsigned iOS IPA to latest GitHub Release
+      - name: Publish iOS IPA to GitHub Release (Tag)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            release/*.ipa
+          generate_release_notes: true
+
+      - name: Attach unsigned iOS IPA to latest GitHub Release (Manual Dispatch)
+        if: github.event_name == 'workflow_dispatch'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
