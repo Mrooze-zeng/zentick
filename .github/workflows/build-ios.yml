@@ -31,35 +31,35 @@ jobs:
           npm install
           npm --prefix client install
 
-      - name: Build React client
-        run: npm run build:client
-
       - name: Initialize Tauri iOS project
         run: npx tauri ios init --ci
 
-      - name: Build unsigned arm64 iOS app (no Apple Developer account required)
+      - name: Disable Xcode code signing for unsigned IPA build
         run: |
-          PROJ=$(find src-tauri/gen/apple -maxdepth 2 -name "*.xcodeproj" | head -n 1)
-          echo "Using Xcode project: $PROJ"
-          SCHEME=$(xcodebuild -list -project "$PROJ" | awk '/Schemes:/{flag=1;next} flag && NF{print $1; exit}')
-          echo "Using scheme: $SCHEME"
-          xcodebuild \
-            -project "$PROJ" \
-            -scheme "$SCHEME" \
-            -configuration release \
-            -sdk iphoneos \
-            -arch arm64 \
-            -derivedDataPath src-tauri/gen/apple/build-unsigned \
-            CODE_SIGNING_ALLOWED=NO \
-            CODE_SIGNING_REQUIRED=NO \
-            CODE_SIGN_IDENTITY="" \
-            build
+          PBX=$(find src-tauri/gen/apple -name "project.pbxproj" | head -n 1)
+          python3 -c '
+          import pathlib, sys
+          p = pathlib.Path(sys.argv[1])
+          txt = p.read_text()
+          txt = txt.replace("CODE_SIGN_STYLE = Automatic;", "CODE_SIGN_STYLE = Manual;\n\t\t\t\tCODE_SIGNING_ALLOWED = NO;\n\t\t\t\tCODE_SIGNING_REQUIRED = NO;\n\t\t\t\tCODE_SIGN_IDENTITY = \"\";")
+          p.write_text(txt)
+          ' "$PBX"
+
+      - name: Build unsigned arm64 iOS app via Tauri CLI
+        run: |
+          # Tauri CLI runs xcodebuild archive; archive succeeds without signing, exportArchive may fail without team ID (expected)
+          npx tauri ios build --target aarch64 --ci || true
+          APP_PATH=$(find src-tauri/gen/apple/build -name "*.app" -type d | head -n 1)
+          if [ -z "$APP_PATH" ]; then
+            echo "ERROR: No .app bundle was produced!"
+            exit 1
+          fi
+          echo "Built unsigned .app at: $APP_PATH"
 
       - name: Package unsigned .ipa for Sideloadly / AltStore
         run: |
           mkdir -p Payload release
-          APP_PATH=$(find src-tauri/gen/apple/build-unsigned/Build/Products -name "*.app" -type d | head -n 1)
-          echo "Packaging app: $APP_PATH"
+          APP_PATH=$(find src-tauri/gen/apple/build -name "*.app" -type d | head -n 1)
           cp -R "$APP_PATH" Payload/
           VER=$(node -p "require('./package.json').version")
           zip -qr "release/ZenTick-$VER-ios-unsigned.ipa" Payload
