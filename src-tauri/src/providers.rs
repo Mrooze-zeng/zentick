@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use chrono::{DateTime, NaiveDate, NaiveDateTime, Utc};
+use chrono::{Datelike, DateTime, NaiveDate, NaiveDateTime, Utc};
 use reqwest::Client;
 use serde_json::Value;
 
@@ -217,7 +217,7 @@ impl PublicProviders {
                 if parts.len() < 8 {
                     continue;
                 }
-                let time = parse_eastmoney_dt(parts[0]);
+                let time = parse_eastmoney_dt(parts[0], meta.market);
                 let open: f64 = parts[1].parse().ok()?;
                 let close: f64 = parts[2].parse().ok()?;
                 let high: f64 = parts[3].parse().ok()?;
@@ -262,7 +262,7 @@ impl PublicProviders {
             if parts.len() < 6 {
                 continue;
             }
-            let time = parse_eastmoney_dt(parts[0]);
+            let time = parse_eastmoney_dt(parts[0], meta.market);
             let open: f64 = parts[1].parse().ok()?;
             let close: f64 = parts[2].parse().ok()?;
             let high: f64 = parts[3].parse().ok()?;
@@ -371,7 +371,7 @@ impl PublicProviders {
             let time_str = parts[0].split(' ').nth(1).unwrap_or(parts[0]).to_string();
             intraday.push(CapitalFlowPoint {
                 time: time_str,
-                timestamp: parse_eastmoney_dt(parts[0]) * 1000,
+                timestamp: parse_eastmoney_dt(parts[0], meta.market) * 1000,
                 main_net,
                 super_large_net,
                 large_net,
@@ -567,10 +567,17 @@ pub fn build_china_overview(
     }
 }
 
-fn parse_eastmoney_dt(s: &str) -> i64 {
+fn parse_eastmoney_dt(s: &str, market: MarketType) -> i64 {
     if let Ok(dt) = NaiveDateTime::parse_from_str(s, "%Y-%m-%d %H:%M") {
-        // EastMoney timestamps are UTC+8
-        return dt.and_utc().timestamp() - 8 * 3600;
+        let offset_hours: i64 = match market {
+            MarketType::CN | MarketType::HK => 8,
+            MarketType::US => {
+                // EastMoney returns US stock intraday timestamps in US Eastern Time
+                let m = dt.date().month();
+                if (3..=10).contains(&m) { -4 } else { -5 }
+            }
+        };
+        return dt.and_utc().timestamp() - offset_hours * 3600;
     }
     if let Ok(d) = NaiveDate::parse_from_str(s, "%Y-%m-%d") {
         return d.and_hms_opt(0, 0, 0).unwrap().and_utc().timestamp();

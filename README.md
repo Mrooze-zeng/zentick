@@ -58,7 +58,18 @@
 
 ### 方式二：本地源码开发与打包
 
-前置依赖：Node.js 20+、Rust 工具链（Windows 本机编译另需 Visual Studio C++ Build Tools）。
+前置依赖：
+- **Node.js 20+** 与 **Rust 工具链（`rustup` / `cargo`）**
+- **Windows 本机编译**：需安装 Visual Studio C++ Build Tools（MSVC 链接器）：
+  ```powershell
+  winget install Microsoft.VisualStudio.2022.BuildTools --override "--quiet --wait --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended"
+  ```
+- **Ubuntu / WSL Linux 编译**：需安装 GTK3、WebKit2GTK 与托盘开发库：
+  ```bash
+  sudo apt update && sudo apt install -y \
+    libwebkit2gtk-4.1-dev build-essential curl wget file \
+    libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev libdbus-1-dev
+  ```
 
 ```bash
 # 1. 安装依赖
@@ -73,6 +84,17 @@ npm run build:tauri
 # （可选）仅启动 Web 浏览器模式（访问 http://127.0.0.1:5173）
 npm --prefix server install && npm run dev:web
 ```
+
+---
+
+## 常见问题（FAQ）
+
+- **Q：盘口五档/十档或休市时的数据来自哪里？**
+  免费公开接口在盘中提供实时/准实时报价、分时、K 线与 A 股涨跌家数；对于交易所收费的 Level-2 挂单深度或休市/断网时段，内置 Rust 引擎会自动无缝切换为高仿真推演兜底，保证看盘界面始终流畅可用。
+- **Q：点击关闭 `×` 后如何彻底退出程序？**
+  点击完整终端关闭 `×` 会隐藏窗口并呼出桌面悬浮胶囊；如需彻底退出，右键点击屏幕右下角系统托盘中的 ZenTick 图标，选择 **「彻底退出 ZenTick」** 即可。
+- **Q：如何让悬浮胶囊只滚动我最关注的几只股票？**
+  在自选股列表中点击任意股票左侧的 **图钉（Pin）** 图标设为「优先显示」，悬浮胶囊会自动优先轮播已置顶的股票，且配置会自动持久化保存。
 
 ---
 

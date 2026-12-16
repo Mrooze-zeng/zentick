@@ -59,6 +59,29 @@ struct AppState {
 
 fn ensure_widget_window(app: &AppHandle) -> Option<WebviewWindow> {
     if let Some(win) = app.get_webview_window("widget") {
+        // Always return to sleek collapsed capsule when restoring from full terminal/tray
+        let was_expanded = app
+            .try_state::<AppState>()
+            .map(|s| s.widget_ctrl.lock().unwrap().expanded)
+            .unwrap_or(false);
+        if was_expanded {
+            resize_widget_anchored(app, false);
+            let origin = app
+                .state::<AppState>()
+                .widget_ctrl
+                .lock()
+                .unwrap()
+                .origin
+                .clone();
+            let _ = app.emit(
+                "widget://expanded-changed",
+                WidgetAnimEvent {
+                    expanded: false,
+                    phase: "collapsed".into(),
+                    origin,
+                },
+            );
+        }
         let _ = win.show();
         let _ = win.set_always_on_top(true);
         return Some(win);
@@ -577,7 +600,8 @@ pub fn run() {
                         continue;
                     };
 
-                    let pad = if expanded { 14.0 } else { 4.0 };
+                    let scale = win.scale_factor().unwrap_or(1.0);
+                    let pad = (if expanded { 14.0 } else { 4.0 }) * scale;
                     let is_inside = cursor.x >= pos.x as f64 - pad
                         && cursor.x <= (pos.x as f64 + size.width as f64) + pad
                         && cursor.y >= pos.y as f64 - pad

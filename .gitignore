@@ -8,4 +8,5 @@ release/
 .electron-win/
 .user-prefs.json
 server/.user-prefs.json
+*.tsbuildinfo
 *.log
