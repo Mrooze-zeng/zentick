@@ -184,6 +184,16 @@ fn pick_platform_asset(release_json: &Value) -> (Option<String>, Option<String>)
         }
     }
 
+    #[cfg(target_os = "macos")]
+    {
+        if let Some((u, n)) = find_matching(&|n| n.contains("universal") && n.ends_with(".dmg")) {
+            return (Some(u), Some(n));
+        }
+        if let Some((u, n)) = find_matching(&|n| n.ends_with(".dmg")) {
+            return (Some(u), Some(n));
+        }
+    }
+
     let _ = find_matching;
     (None, None)
 }

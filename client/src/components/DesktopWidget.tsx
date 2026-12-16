@@ -405,7 +405,11 @@ export const DesktopWidget: React.FC<DesktopWidgetProps> = ({ onExitWebPreview }
     };
   }, [hoverIdx, trendSvg, chartBars, chartInterval, selectedQuote?.market]);
 
-  const isWindows = typeof navigator !== 'undefined' && navigator.userAgent.includes('Windows');
+  const supportsTransparentPill =
+    typeof navigator !== 'undefined' &&
+    (navigator.userAgent.includes('Windows') ||
+      navigator.userAgent.includes('Macintosh') ||
+      navigator.userAgent.includes('Mac OS'));
 
   // Collapsed capsule: scrolls real-time stock quotes (priority stocks first)
   if (!expanded) {
@@ -418,12 +422,12 @@ export const DesktopWidget: React.FC<DesktopWidgetProps> = ({ onExitWebPreview }
         onMouseLeave={handleMouseLeave}
         onClick={() => syncWindowExpanded(true)}
         className={`w-full h-full flex items-center justify-center select-none ${
-          isWindows ? 'p-[3px] bg-transparent' : 'bg-[#0f1522]'
+          supportsTransparentPill ? 'p-[3px] bg-transparent' : 'bg-[#0f1522]'
         }`}
       >
         <div
           className={`animate-pill-appear w-full h-full ${
-            isWindows
+            supportsTransparentPill
               ? 'rounded-full bg-[#0f1522]/92 backdrop-blur-md'
               : 'rounded-none bg-[#0f1522]'
           } hover:bg-[#162033] border border-sky-400/45 flex items-center justify-between gap-1.5 px-2.5 cursor-pointer transition-colors overflow-hidden`}
@@ -470,14 +474,14 @@ export const DesktopWidget: React.FC<DesktopWidgetProps> = ({ onExitWebPreview }
     <div
       onMouseEnter={handleMouseEnter}
       onMouseLeave={handleMouseLeave}
-      className={`w-full h-full select-none ${isWindows ? 'p-1 bg-transparent' : 'bg-[#0d121c]'}`}
+      className={`w-full h-full select-none ${supportsTransparentPill ? 'p-1 bg-transparent' : 'bg-[#0d121c]'}`}
     >
       <div
         style={{ transformOrigin }}
         className={`${
           animPhase === 'collapsing' ? 'animate-widget-collapse' : 'animate-widget-expand'
         } w-full h-full ${
-          isWindows ? 'rounded-xl bg-[#0d121c]/95 backdrop-blur-xl' : 'bg-[#0d121c]'
+          supportsTransparentPill ? 'rounded-xl bg-[#0d121c]/95 backdrop-blur-xl' : 'bg-[#0d121c]'
         } border border-slate-700/85 shadow-2xl flex flex-col overflow-hidden text-slate-100`}
       >
         {/* Draggable Top Bar */}

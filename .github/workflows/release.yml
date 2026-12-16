@@ -1,4 +1,4 @@
-name: Build & Release ZenTick (Windows + Android)
+name: Build & Release ZenTick (Windows + macOS + Android)
 
 on:
   push:
@@ -145,4 +145,58 @@ jobs:
         with:
           files: |
             release/*.apk
+          generate_release_notes: true
+
+  build-macos:
+    runs-on: macos-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Setup Rust stable with macOS Universal targets
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+
+      - name: Rust cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Install frontend & Tauri CLI dependencies
+        run: |
+          npm install
+          npm --prefix client install
+
+      - name: Build macOS Universal DMG (Apple Silicon + Intel)
+        run: npx tauri build --target universal-apple-darwin --bundles dmg
+
+      - name: Stage macOS Universal DMG
+        run: |
+          mkdir -p release
+          VER=$(node -p "require('./package.json').version")
+          DMG=$(find src-tauri/target/universal-apple-darwin/release/bundle/dmg -name "*.dmg" | head -n 1)
+          echo "Found DMG: $DMG"
+          cp "$DMG" "release/ZenTick-$VER-macos-universal.dmg"
+          ls -lh release/
+
+      - name: Upload macOS Universal DMG artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ZenTick-macOS-Universal
+          path: |
+            release/*.dmg
+
+      - name: Publish macOS DMG to GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            release/*.dmg
           generate_release_notes: true

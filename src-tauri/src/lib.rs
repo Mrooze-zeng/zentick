@@ -578,6 +578,26 @@ async fn perform_update(
         }
     }
 
+    #[cfg(target_os = "macos")]
+    {
+        if let (Some(url), Some(name)) = (download_url.as_deref(), asset_name.as_deref()) {
+            if name.to_lowercase().ends_with(".dmg") {
+                let handle = app.clone();
+                let dest = updater::download_asset_to_temp(url, name, move |progress| {
+                    let _ = handle.emit("update://progress", &progress);
+                })
+                .await?;
+
+                std::process::Command::new("open")
+                    .arg(&dest)
+                    .spawn()
+                    .map_err(|e| format!("打开 DMG 安装镜像失败: {}", e))?;
+
+                return Ok("installing".into());
+            }
+        }
+    }
+
     let target = download_url.unwrap_or(html_url);
     let _ = updater::open_url_in_browser(&target);
     let _ = app;
