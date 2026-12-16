@@ -6,12 +6,16 @@ import {
   Maximize2,
   Minus,
   Pin,
+  Plus,
+  Search,
+  Trash2,
   Unlock,
+  X,
 } from 'lucide-react';
 import { ChinaOverviewChart } from './ChinaOverviewChart';
 import { useMarketStream } from '../hooks/useMarketStream';
 import { desktopBridge } from '../services/desktopBridge';
-import { ColorScheme, KlineBar, KlineInterval } from '../types';
+import { ColorScheme, KlineBar, KlineInterval, SearchResult } from '../types';
 import {
   formatAmount,
   formatPct,
@@ -68,7 +72,11 @@ export const DesktopWidget: React.FC<DesktopWidgetProps> = ({ onExitWebPreview }
   const [chartBars, setChartBars] = useState<KlineBar[]>([]);
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
   const [colorScheme, setColorScheme] = useState<ColorScheme>('cn');
-  const [marketTab, setMarketTab] = useState<'ALL' | 'HK' | 'US'>('ALL');
+  const [marketTab, setMarketTab] = useState<'ALL' | 'HK' | 'US' | 'CN'>('ALL');
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [searchResults, setSearchResults] = useState<SearchResult[]>([]);
+  const [searching, setSearching] = useState(false);
   const [expanded, setExpanded] = useState(false);
   const [animPhase, setAnimPhase] = useState<'expanded' | 'collapsing' | 'collapsed'>('collapsed');
   const [transformOrigin, setTransformOrigin] = useState<string>('top right');
@@ -87,9 +95,57 @@ export const DesktopWidget: React.FC<DesktopWidgetProps> = ({ onExitWebPreview }
     orderBook,
     capitalFlow,
     cnOverview,
+    addStock,
+    removeStock,
     togglePin,
+    searchStocks,
     fetchKlines,
   } = useMarketStream(selectedSymbol);
+
+  useEffect(() => {
+    const q = searchQuery.trim();
+    if (!q) {
+      setSearchResults([]);
+      return;
+    }
+    const timer = setTimeout(async () => {
+      setSearching(true);
+      try {
+        const res = await searchStocks(q);
+        setSearchResults(res);
+      } finally {
+        setSearching(false);
+      }
+    }, 220);
+    return () => clearTimeout(timer);
+  }, [searchQuery, searchStocks]);
+
+  const watchlistSymbols = useMemo(() => new Set(watchlist.map((q) => q.symbol)), [watchlist]);
+
+  const handleToggleSearch = () => {
+    setSearchOpen((prev) => {
+      const next = !prev;
+      if (next && !locked) {
+        setLocked(true);
+        desktopBridge.setWidgetLocked(true).catch(() => {});
+      }
+      if (!next) {
+        setSearchQuery('');
+        setSearchResults([]);
+      }
+      return next;
+    });
+  };
+
+  const handleAddFromSearch = async (item: SearchResult) => {
+    if (!watchlistSymbols.has(item.symbol)) {
+      await addStock(item);
+    }
+    setSelectedSymbol(item.symbol);
+    setSearchOpen(false);
+    setSearchQuery('');
+    setSearchResults([]);
+  };
 
   // Auto-focus #1 priority (pinned) stock on initial watchlist load
   useEffect(() => {
@@ -809,27 +865,115 @@ export const DesktopWidget: React.FC<DesktopWidgetProps> = ({ onExitWebPreview }
           </div>
         )}
 
-        {/* Watchlist Filter Tabs */}
-        <div className="px-2.5 py-1.5 flex items-center justify-between border-b border-slate-800/80 shrink-0">
-          <div className="flex items-center gap-1">
-            {(['ALL', 'HK', 'US'] as const).map((t) => (
+        {/* Watchlist Filter Tabs + Add Stock Button */}
+        <div className="px-2.5 py-1.5 flex items-center justify-between border-b border-slate-800/80 shrink-0 gap-1">
+          <div className="flex items-center gap-0.5">
+            {(['ALL', 'HK', 'US', 'CN'] as const).map((t) => (
               <button
                 key={t}
                 onClick={() => setMarketTab(t)}
-                className={`px-2 py-0.5 text-[10px] rounded cursor-pointer transition-colors ${
+                className={`px-1.5 py-0.5 text-[10px] rounded cursor-pointer transition-colors ${
                   marketTab === t
                     ? 'bg-sky-500/20 text-sky-300 font-semibold'
                     : 'text-slate-400 hover:text-slate-200'
                 }`}
               >
-                {t === 'ALL' ? '全部' : t === 'HK' ? '港股' : '美股'}
+                {t === 'ALL' ? '全部' : t === 'HK' ? '港股' : t === 'US' ? '美股' : 'A股'}
               </button>
             ))}
           </div>
-          <span className="text-[10px] text-slate-500">
-            {locked ? '已锁定展开' : '移开鼠标自动隐藏'}
-          </span>
+          <button
+            onClick={handleToggleSearch}
+            title="搜索并添加港股 / 美股 / A 股到自选"
+            className={`px-2 py-0.5 text-[10px] rounded flex items-center gap-1 cursor-pointer transition-colors ${
+              searchOpen
+                ? 'bg-sky-500/25 text-sky-200 border border-sky-500/40'
+                : 'bg-slate-800/90 hover:bg-sky-500/20 text-sky-300 border border-slate-700/70'
+            }`}
+          >
+            {searchOpen ? <X className="w-3 h-3" /> : <Plus className="w-3 h-3" />}
+            <span>{searchOpen ? '取消' : '加自选'}</span>
+          </button>
         </div>
+
+        {/* Inline Add Stock Search Panel */}
+        {searchOpen && (
+          <div className="px-2.5 py-2 bg-[#0b0f18] border-b border-slate-800/90 shrink-0 space-y-1.5">
+            <div className="relative">
+              <Search className="w-3 h-3 text-slate-400 absolute left-2 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                autoFocus
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="输入代码/名称 (如 NVDA / 00700 / 600519)"
+                className="w-full h-7 pl-7 pr-6 text-[11px] rounded bg-[#111827] border border-sky-500/40 text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-sky-400"
+              />
+              {searchQuery && (
+                <button
+                  onClick={() => {
+                    setSearchQuery('');
+                    setSearchResults([]);
+                  }}
+                  className="absolute right-1.5 top-1/2 -translate-y-1/2 text-slate-500 hover:text-slate-200 cursor-pointer"
+                >
+                  <X className="w-3 h-3" />
+                </button>
+              )}
+            </div>
+
+            {searchQuery.trim() && (
+              <div className="max-h-36 overflow-y-auto rounded bg-[#111827] border border-slate-800 divide-y divide-slate-800/60">
+                {searching && (
+                  <div className="py-2 text-center text-[10px] text-slate-400">搜索中...</div>
+                )}
+                {!searching && searchResults.length === 0 && (
+                  <div className="py-2 text-center text-[10px] text-slate-500">未找到匹配股票</div>
+                )}
+                {!searching &&
+                  searchResults.map((item) => {
+                    const added = watchlistSymbols.has(item.symbol);
+                    return (
+                      <button
+                        key={item.symbol}
+                        onClick={() => void handleAddFromSearch(item)}
+                        className="w-full px-2 py-1.5 flex items-center justify-between text-left hover:bg-slate-800/70 cursor-pointer"
+                      >
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <span
+                            className={`text-[9px] px-1 rounded font-semibold shrink-0 ${
+                              item.market === 'HK'
+                                ? 'bg-cyan-500/15 text-cyan-300'
+                                : item.market === 'CN'
+                                  ? 'bg-rose-500/15 text-rose-300'
+                                  : 'bg-indigo-500/15 text-indigo-300'
+                            }`}
+                          >
+                            {item.market === 'CN' ? 'A' : item.market}
+                          </span>
+                          <span className="text-[11px] font-medium text-slate-100 truncate">
+                            {item.name}
+                          </span>
+                          <span className="text-[10px] text-slate-500 tabular-nums shrink-0">
+                            {item.code}
+                          </span>
+                        </div>
+                        <span
+                          className={`text-[10px] px-1.5 py-0.5 rounded shrink-0 ${
+                            added
+                              ? 'bg-slate-800 text-slate-400'
+                              : 'bg-sky-500/20 text-sky-300 font-semibold'
+                          }`}
+                        >
+                          {added ? '已添加' : '+ 添加'}
+                        </span>
+                      </button>
+                    );
+                  })}
+              </div>
+            )}
+          </div>
+        )}
 
         {/* Compact Watchlist */}
         <div className="flex-1 overflow-y-auto divide-y divide-slate-800/40">
@@ -863,10 +1007,12 @@ export const DesktopWidget: React.FC<DesktopWidgetProps> = ({ onExitWebPreview }
                     className={`text-[9px] px-1 rounded font-semibold shrink-0 ${
                       q.market === 'HK'
                         ? 'bg-cyan-500/15 text-cyan-300'
-                        : 'bg-indigo-500/15 text-indigo-300'
+                        : q.market === 'CN'
+                          ? 'bg-rose-500/15 text-rose-300'
+                          : 'bg-indigo-500/15 text-indigo-300'
                     }`}
                   >
-                    {q.market}
+                    {q.market === 'CN' ? 'A' : q.market}
                   </span>
                   <span className="text-[11px] font-medium text-slate-200 truncate">{q.name}</span>
                   {q.pinned && (
@@ -876,13 +1022,23 @@ export const DesktopWidget: React.FC<DesktopWidgetProps> = ({ onExitWebPreview }
                   )}
                   <span className="text-[10px] text-slate-500 tabular-nums shrink-0">{q.code}</span>
                 </div>
-                <div className="flex items-center gap-2.5 tabular-nums shrink-0">
+                <div className="flex items-center gap-2 tabular-nums shrink-0">
                   <span className={`text-[11px] font-semibold ${cls}`}>
                     {formatPrice(q.price, q.market)}
                   </span>
                   <span className={`text-[10px] font-semibold w-12 text-right ${cls}`}>
                     {formatPct(q.changePct)}
                   </span>
+                  <button
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      void removeStock(q.symbol);
+                    }}
+                    title="移出自选"
+                    className="opacity-0 group-hover:opacity-100 text-slate-500 hover:text-rose-400 transition-opacity p-0.5 cursor-pointer"
+                  >
+                    <Trash2 className="w-3 h-3" />
+                  </button>
                 </div>
               </div>
             );

@@ -21,6 +21,8 @@ use crate::trading_session::compute_market_status;
 struct UserPrefs {
     pinned_symbols: Vec<String>,
     watchlist_symbols: Option<Vec<String>>,
+    #[serde(default)]
+    custom_stocks: Vec<StockMeta>,
 }
 
 struct MarketInner {
@@ -42,9 +44,15 @@ impl MarketInner {
         if let Some(parent) = self.prefs_path.parent() {
             let _ = fs::create_dir_all(parent);
         }
+        let custom_stocks: Vec<StockMeta> = self
+            .watchlist_symbols
+            .iter()
+            .filter_map(|s| self.catalog.get(s).cloned())
+            .collect();
         let prefs = UserPrefs {
             pinned_symbols: self.pinned_symbols.clone(),
             watchlist_symbols: Some(self.watchlist_symbols.clone()),
+            custom_stocks,
         };
         if let Ok(text) = serde_json::to_string_pretty(&prefs) {
             let _ = fs::write(&self.prefs_path, text);
@@ -58,6 +66,9 @@ impl MarketInner {
         let Ok(prefs) = serde_json::from_str::<UserPrefs>(&text) else {
             return;
         };
+        for m in prefs.custom_stocks {
+            self.catalog.entry(m.symbol.clone()).or_insert(m);
+        }
         if let Some(wl) = prefs.watchlist_symbols {
             let valid: Vec<String> = wl.into_iter().filter(|s| self.catalog.contains_key(s)).collect();
             if !valid.is_empty() {
@@ -359,32 +370,47 @@ impl MarketService {
     }
 
     pub async fn add_watchlist(&self, item: SearchResult) -> Vec<Quote> {
+        let meta = {
+            let mut g = self.inner.write().await;
+            if !g.catalog.contains_key(&item.symbol) {
+                let m = StockMeta {
+                    symbol: item.symbol.clone(),
+                    code: item.code.clone(),
+                    name: item.name.clone(),
+                    en_name: if item.en_name.is_empty() { item.code.clone() } else { item.en_name.clone() },
+                    market: item.market,
+                    currency: match item.market {
+                        MarketType::HK => "HKD".into(),
+                        MarketType::CN => "CNY".into(),
+                        MarketType::US => "USD".into(),
+                    },
+                    secid: item.secid.clone(),
+                    yahoo_symbol: item.yahoo_symbol.clone(),
+                    base_price: if item.market == MarketType::HK { 50.0 } else if item.market == MarketType::CN { 30.0 } else { 120.0 },
+                    lot_size: if item.market == MarketType::HK || item.market == MarketType::CN { 100 } else { 1 },
+                    is_index: false,
+                };
+                g.simulator.ensure_stock(&m, None);
+                g.catalog.insert(item.symbol.clone(), m);
+            }
+            if !g.watchlist_symbols.contains(&item.symbol) {
+                g.watchlist_symbols.insert(0, item.symbol.clone());
+                g.save_prefs();
+            }
+            g.catalog.get(&item.symbol).cloned()
+        };
+
+        // Immediately fetch live quote for the newly added stock
+        if let Some(m) = meta {
+            if let Some(live_q) = self.providers.fetch_quote(&m).await {
+                let mut g = self.inner.write().await;
+                g.live_success_count += 1;
+                g.live_quotes.insert(m.symbol.clone(), live_q.clone());
+                g.simulator.ensure_stock(&m, Some(&live_q));
+            }
+        }
+
         let mut g = self.inner.write().await;
-        if !g.catalog.contains_key(&item.symbol) {
-            let meta = StockMeta {
-                symbol: item.symbol.clone(),
-                code: item.code.clone(),
-                name: item.name.clone(),
-                en_name: if item.en_name.is_empty() { item.code.clone() } else { item.en_name.clone() },
-                market: item.market,
-                currency: match item.market {
-                    MarketType::HK => "HKD".into(),
-                    MarketType::CN => "CNY".into(),
-                    MarketType::US => "USD".into(),
-                },
-                secid: item.secid.clone(),
-                yahoo_symbol: item.yahoo_symbol.clone(),
-                base_price: if item.market == MarketType::HK { 50.0 } else { 120.0 },
-                lot_size: if item.market == MarketType::HK { 100 } else { 1 },
-                is_index: false,
-            };
-            g.simulator.ensure_stock(&meta, None);
-            g.catalog.insert(item.symbol.clone(), meta);
-        }
-        if !g.watchlist_symbols.contains(&item.symbol) {
-            g.watchlist_symbols.insert(0, item.symbol);
-            g.save_prefs();
-        }
         g.get_watchlist()
     }
 

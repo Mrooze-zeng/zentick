@@ -1,6 +1,6 @@
-import React, { useMemo, useState } from 'react';
-import { Pin, Star, Trash2 } from 'lucide-react';
-import { ColorScheme, Quote } from '../types';
+import React, { useEffect, useMemo, useState } from 'react';
+import { Pin, Plus, Search, Star, Trash2, X } from 'lucide-react';
+import { ColorScheme, Quote, SearchResult } from '../types';
 import { formatPct, formatPrice, getChangeTextClass, getTrendColors } from '../utils/format';
 
 interface WatchlistPanelProps {
@@ -11,9 +11,11 @@ interface WatchlistPanelProps {
   onSelect: (symbol: string) => void;
   onRemove: (symbol: string) => void;
   onTogglePin: (symbol: string) => void;
+  onSearch: (q: string) => Promise<SearchResult[]>;
+  onAddStock: (item: SearchResult) => Promise<void>;
 }
 
-type FilterTab = 'ALL' | 'HK' | 'US';
+type FilterTab = 'ALL' | 'HK' | 'US' | 'CN';
 
 export const WatchlistPanel: React.FC<WatchlistPanelProps> = ({
   watchlist,
@@ -23,8 +25,34 @@ export const WatchlistPanel: React.FC<WatchlistPanelProps> = ({
   onSelect,
   onRemove,
   onTogglePin,
+  onSearch,
+  onAddStock,
 }) => {
   const [tab, setTab] = useState<FilterTab>('ALL');
+  const [adding, setAdding] = useState(false);
+  const [query, setQuery] = useState('');
+  const [results, setResults] = useState<SearchResult[]>([]);
+  const [loading, setLoading] = useState(false);
+
+  useEffect(() => {
+    const q = query.trim();
+    if (!q) {
+      setResults([]);
+      return;
+    }
+    const timer = setTimeout(async () => {
+      setLoading(true);
+      try {
+        const res = await onSearch(q);
+        setResults(res);
+      } finally {
+        setLoading(false);
+      }
+    }, 220);
+    return () => clearTimeout(timer);
+  }, [query, onSearch]);
+
+  const watchlistSymbols = useMemo(() => new Set(watchlist.map((q) => q.symbol)), [watchlist]);
 
   const filtered = useMemo(() => {
     if (tab === 'ALL') return watchlist;
@@ -43,10 +71,94 @@ export const WatchlistPanel: React.FC<WatchlistPanelProps> = ({
             <span>自选股</span>
             <span className="text-[11px] font-normal text-slate-500">({filtered.length})</span>
           </div>
+          <button
+            onClick={() => {
+              setAdding((v) => !v);
+              setQuery('');
+              setResults([]);
+            }}
+            className={`px-2 py-0.5 rounded text-[11px] flex items-center gap-1 cursor-pointer transition-colors ${
+              adding
+                ? 'bg-sky-500/25 text-sky-200 border border-sky-500/40'
+                : 'bg-slate-800 hover:bg-sky-500/20 text-sky-300 border border-slate-700/70'
+            }`}
+          >
+            {adding ? <X className="w-3 h-3" /> : <Plus className="w-3 h-3" />}
+            <span>{adding ? '取消' : '添加'}</span>
+          </button>
         </div>
 
-        <div className="grid grid-cols-3 gap-1 bg-[#0b0e14] p-0.5 rounded-md border border-slate-800/80">
-          {(['ALL', 'HK', 'US'] as FilterTab[]).map((t) => (
+        {adding && (
+          <div className="mb-2 space-y-1.5">
+            <div className="relative">
+              <Search className="w-3 h-3 text-slate-400 absolute left-2 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                autoFocus
+                type="text"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder="搜港/美/A股代码或名称"
+                className="w-full h-7 pl-7 pr-6 text-[11px] rounded bg-[#0b0e14] border border-sky-500/40 text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-sky-400"
+              />
+            </div>
+            {query.trim() && (
+              <div className="max-h-44 overflow-y-auto rounded bg-[#0b0e14] border border-slate-800 divide-y divide-slate-800/60">
+                {loading && (
+                  <div className="py-2 text-center text-[10px] text-slate-400">搜索中...</div>
+                )}
+                {!loading && results.length === 0 && (
+                  <div className="py-2 text-center text-[10px] text-slate-500">未找到匹配股票</div>
+                )}
+                {!loading &&
+                  results.map((item) => {
+                    const inList = watchlistSymbols.has(item.symbol);
+                    return (
+                      <button
+                        key={item.symbol}
+                        onClick={async () => {
+                          await onAddStock(item);
+                          setAdding(false);
+                          setQuery('');
+                          setResults([]);
+                        }}
+                        className="w-full px-2 py-1.5 flex items-center justify-between text-left hover:bg-slate-800/70 cursor-pointer"
+                      >
+                        <div className="min-w-0 pr-1">
+                          <div className="flex items-center gap-1">
+                            <span
+                              className={`text-[9px] px-1 rounded font-semibold ${
+                                item.market === 'HK'
+                                  ? 'bg-cyan-500/15 text-cyan-300'
+                                  : item.market === 'CN'
+                                    ? 'bg-rose-500/15 text-rose-300'
+                                    : 'bg-indigo-500/15 text-indigo-300'
+                              }`}
+                            >
+                              {item.market === 'CN' ? 'A' : item.market}
+                            </span>
+                            <span className="text-[11px] font-medium text-slate-100 truncate">
+                              {item.name}
+                            </span>
+                          </div>
+                          <div className="text-[10px] text-slate-500 tabular-nums">{item.symbol}</div>
+                        </div>
+                        <span
+                          className={`text-[10px] px-1.5 py-0.5 rounded shrink-0 ${
+                            inList ? 'bg-slate-800 text-slate-400' : 'bg-sky-500/20 text-sky-300'
+                          }`}
+                        >
+                          {inList ? '已添加' : '+ 添加'}
+                        </span>
+                      </button>
+                    );
+                  })}
+              </div>
+            )}
+          </div>
+        )}
+
+        <div className="grid grid-cols-4 gap-1 bg-[#0b0e14] p-0.5 rounded-md border border-slate-800/80">
+          {(['ALL', 'HK', 'US', 'CN'] as FilterTab[]).map((t) => (
             <button
               key={t}
               onClick={() => setTab(t)}
@@ -56,7 +168,7 @@ export const WatchlistPanel: React.FC<WatchlistPanelProps> = ({
                   : 'text-slate-400 hover:text-slate-200'
               }`}
             >
-              {t === 'ALL' ? '全部' : t === 'HK' ? '港股 HK' : '美股 US'}
+              {t === 'ALL' ? '全部' : t === 'HK' ? '港股' : t === 'US' ? '美股' : 'A股'}
             </button>
           ))}
         </div>
@@ -133,10 +245,12 @@ export const WatchlistPanel: React.FC<WatchlistPanelProps> = ({
                     className={`text-[9px] px-1 rounded font-semibold ${
                       q.market === 'HK'
                         ? 'bg-cyan-500/15 text-cyan-300'
-                        : 'bg-indigo-500/15 text-indigo-300'
+                        : q.market === 'CN'
+                          ? 'bg-rose-500/15 text-rose-300'
+                          : 'bg-indigo-500/15 text-indigo-300'
                     }`}
                   >
-                    {q.market}
+                    {q.market === 'CN' ? 'A' : q.market}
                   </span>
                   <span className="text-[11px] text-slate-400 tabular-nums">{q.code}</span>
                 </div>

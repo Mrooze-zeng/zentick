@@ -185,6 +185,8 @@ const FullTerminal: React.FC<{ onOpenWebWidgetPreview: () => void }> = ({
           onSelect={setSelectedSymbol}
           onRemove={handleRemoveStock}
           onTogglePin={togglePin}
+          onSearch={searchStocks}
+          onAddStock={handleSelectSearchResult}
         />
 
         {/* Center: Stock Header + Interactive Chart + Capital Flow */}

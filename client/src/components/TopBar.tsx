@@ -149,7 +149,7 @@ export const TopBar: React.FC<TopBarProps> = ({
               setQuery(e.target.value);
               setOpen(true);
             }}
-            placeholder="搜索港/美股代码或名称 (如 NVDA / 00700)"
+            placeholder="搜索港/美/A股代码或名称 (如 NVDA / 00700 / 600519)"
             className="w-full h-7 pl-8 pr-7 text-xs rounded-md bg-[#0b0e14] border border-slate-700/80 text-slate-200 placeholder:text-slate-500 focus:outline-none focus:border-sky-500/70"
           />
           {query && (
@@ -191,10 +191,12 @@ export const TopBar: React.FC<TopBarProps> = ({
                             className={`text-[10px] px-1 py-0.5 rounded font-semibold ${
                               item.market === 'HK'
                                 ? 'bg-cyan-500/15 text-cyan-300'
-                                : 'bg-indigo-500/15 text-indigo-300'
+                                : item.market === 'CN'
+                                  ? 'bg-rose-500/15 text-rose-300'
+                                  : 'bg-indigo-500/15 text-indigo-300'
                             }`}
                           >
-                            {item.market}
+                            {item.market === 'CN' ? 'A' : item.market}
                           </span>
                           <span className="text-xs font-semibold text-slate-100 truncate">
                             {item.name}

@@ -267,12 +267,28 @@ export class EastMoneyProvider implements IMarketProvider {
         market = 'HK';
       } else if (item.Classify === 'UsStock' || ['105', '106', '107'].includes(item.MktNum)) {
         market = 'US';
+      } else if (item.Classify === 'AStock' || item.MktNum === '1' || item.MktNum === '0') {
+        market = 'CN';
       }
       if (!market) continue;
 
-      const code = market === 'HK' ? item.Code.padStart(5, '0') : item.Code.toUpperCase();
-      const symbol = `${code}.${market}`;
-      const yahooSymbol = market === 'HK' ? `${code.replace(/^0/, '')}.HK` : code;
+      let code: string;
+      let symbol: string;
+      let yahooSymbol: string;
+      if (market === 'HK') {
+        code = item.Code.padStart(5, '0');
+        symbol = `${code}.HK`;
+        yahooSymbol = `${code.replace(/^0/, '')}.HK`;
+      } else if (market === 'CN') {
+        code = item.Code.padStart(6, '0');
+        const suffix = item.MktNum === '1' || code.startsWith('6') ? 'SH' : 'SZ';
+        symbol = `${code}.${suffix}`;
+        yahooSymbol = `${code}.${suffix === 'SH' ? 'SS' : 'SZ'}`;
+      } else {
+        code = item.Code.toUpperCase();
+        symbol = `${code}.US`;
+        yahooSymbol = code;
+      }
 
       results.push({
         symbol,

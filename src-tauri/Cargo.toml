@@ -1,6 +1,6 @@
 [package]
 name = "zentick"
-version = "2.1.0"
+version = "2.1.2"
 description = "ZenTick — HK, US & CN A-Share Real-Time Stock Terminal & Floating Desktop Capsule"
 authors = ["Mrooze-zeng"]
 edition = "2021"

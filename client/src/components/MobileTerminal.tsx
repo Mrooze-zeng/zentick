@@ -34,7 +34,7 @@ export const MobileTerminal: React.FC = () => {
   const [selectedSymbol, setSelectedSymbol] = useState<string>('00700.HK');
   const initializedRef = useRef(false);
   const [colorScheme, setColorScheme] = useState<ColorScheme>('cn');
-  const [marketFilter, setMarketFilter] = useState<'ALL' | 'HK' | 'US'>('ALL');
+  const [marketFilter, setMarketFilter] = useState<'ALL' | 'HK' | 'US' | 'CN'>('ALL');
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [searchResults, setSearchResults] = useState<SearchResult[]>([]);
@@ -177,17 +177,17 @@ export const MobileTerminal: React.FC = () => {
             {/* Market Filter Pills */}
             <div className="px-3 py-2 flex items-center justify-between border-b border-slate-800/80 shrink-0">
               <div className="flex items-center gap-1.5">
-                {(['ALL', 'HK', 'US'] as const).map((t) => (
+                {(['ALL', 'HK', 'US', 'CN'] as const).map((t) => (
                   <button
                     key={t}
                     onClick={() => setMarketFilter(t)}
-                    className={`px-3 py-1 rounded-full text-xs font-medium ${
+                    className={`px-2.5 py-1 rounded-full text-xs font-medium ${
                       marketFilter === t
                         ? 'bg-sky-500/20 text-sky-300 border border-sky-500/40'
                         : 'bg-[#121928] text-slate-400 border border-slate-800'
                     }`}
                   >
-                    {t === 'ALL' ? '全部自选' : t === 'HK' ? '港股 HK' : '美股 US'}
+                    {t === 'ALL' ? '全部' : t === 'HK' ? '港股' : t === 'US' ? '美股' : 'A股'}
                   </button>
                 ))}
               </div>
@@ -487,7 +487,7 @@ export const MobileTerminal: React.FC = () => {
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="输入港股或美股代码/名称 (如 NVDA / 00700)"
+              placeholder="输入港/美/A股代码或名称 (如 NVDA / 00700 / 600519)"
               className="flex-1 bg-transparent text-sm text-slate-100 placeholder:text-slate-500 focus:outline-none"
             />
             <button

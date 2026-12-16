@@ -473,6 +473,8 @@ impl PublicProviders {
                 MarketType::HK
             } else if classify == "UsStock" || matches!(mkt, "105" | "106" | "107") {
                 MarketType::US
+            } else if classify == "AStock" || mkt == "1" || mkt == "0" {
+                MarketType::CN
             } else {
                 continue;
             };
@@ -488,7 +490,13 @@ impl PublicProviders {
                     let y = format!("{}.HK", c.trim_start_matches('0'));
                     (c.clone(), format!("{}.HK", c), y)
                 }
-                _ => {
+                MarketType::CN => {
+                    let c = format!("{:0>6}", raw_code);
+                    let suffix = if mkt == "1" || c.starts_with('6') { "SH" } else { "SZ" };
+                    let y_suffix = if suffix == "SH" { "SS" } else { "SZ" };
+                    (c.clone(), format!("{}.{}", c, suffix), format!("{}.{}", c, y_suffix))
+                }
+                MarketType::US => {
                     let c = raw_code.to_uppercase();
                     (c.clone(), format!("{}.US", c), c)
                 }
