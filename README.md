@@ -24,6 +24,38 @@
 
 平时以**纯圆弧透明悬浮胶囊**置顶停留在桌面角落，静默滚动播报你的优先自选股实时价格；鼠标停留即可平滑弹性展开，一屏掌握 **中国 A 股大盘涨跌分布柱状图、港美股实时分时/K线、买卖盘口、逐笔成交与主力资金流向**，鼠标移开自动平滑收起。
 
+## 界面预览（多平台）
+
+### Windows / 桌面端完整看盘终端
+> 自选行情 · 有效时段分时/K线（含当日最高/最低与 VWAP 均价）· 五/十档盘口与逐笔成交 · 主力资金流向
+
+![ZenTick 桌面端完整看盘终端](docs/screenshots/desktop-terminal.png)
+
+### 桌面灵动悬浮小组件 · iOS / Android / PWA 移动端
+
+<table>
+  <thead>
+    <tr>
+      <th align="center">桌面悬浮小组件（展开态）</th>
+      <th align="center">移动端 / PWA · 走势与快捷切股</th>
+      <th align="center">移动端 / PWA · A 股大盘与全球指数</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td align="center" width="34%">
+        <img src="docs/screenshots/desktop-widget.png" alt="ZenTick 桌面悬浮小组件" width="260" />
+      </td>
+      <td align="center" width="33%">
+        <img src="docs/screenshots/mobile-chart.png" alt="ZenTick 移动端走势图" width="260" />
+      </td>
+      <td align="center" width="33%">
+        <img src="docs/screenshots/mobile-market.png" alt="ZenTick 移动端 A 股大盘" width="260" />
+      </td>
+    </tr>
+  </tbody>
+</table>
+
 ## 核心特性
 
 ### 1. 桌面灵动悬浮胶囊（Floating Capsule）
@@ -62,7 +94,7 @@
 - `ZenTick-x.x.x-android-arm64.apk`：Android 手机端安装包（已签名，支持竖屏四栏看盘）
 - `ZenTick-x.x.x-ios-unsigned.ipa`：iOS 未签名真机包（可用 Sideloadly / AltStore / 个人 UDID 证书安装）
 
-### 方式二：本地源码开发与打包
+### 方式三：本地源码开发与打包
 
 前置依赖：
 - **Node.js 20+** 与 **Rust 工具链（`rustup` / `cargo`）**
