@@ -11,10 +11,9 @@ use std::time::{Duration, Instant};
 
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::window::Color;
 use tauri::{
     AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, PhysicalPosition, State,
-    WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent,
+    WebviewUrl, WebviewWindowBuilder, WindowEvent,
 };
 
 use crate::market_service::MarketService;
@@ -57,9 +56,8 @@ struct AppState {
     is_quitting: Arc<AtomicBool>,
 }
 
-fn ensure_widget_window(app: &AppHandle) -> Option<WebviewWindow> {
+fn show_widget_window(app: &AppHandle) {
     if let Some(win) = app.get_webview_window("widget") {
-        // Always return to sleek collapsed capsule when restoring from full terminal/tray
         let was_expanded = app
             .try_state::<AppState>()
             .map(|s| s.widget_ctrl.lock().unwrap().expanded)
@@ -84,66 +82,13 @@ fn ensure_widget_window(app: &AppHandle) -> Option<WebviewWindow> {
         }
         let _ = win.show();
         let _ = win.set_always_on_top(true);
-        return Some(win);
     }
-
-    let (start_x, start_y) = app
-        .primary_monitor()
-        .ok()
-        .flatten()
-        .map(|m| {
-            let scale = m.scale_factor();
-            let wa = m.work_area();
-            let wa_x = wa.position.x as f64 / scale;
-            let wa_y = wa.position.y as f64 / scale;
-            let wa_w = wa.size.width as f64 / scale;
-            (wa_x + wa_w - COLLAPSED_W - 24.0, wa_y + 24.0)
-        })
-        .unwrap_or((1000.0, 24.0));
-
-    let win = WebviewWindowBuilder::new(
-        app,
-        "widget",
-        WebviewUrl::App("index.html".into()),
-    )
-    .title("ZenTick 灵动看盘")
-    .inner_size(COLLAPSED_W, COLLAPSED_H)
-    .position(start_x, start_y)
-    .decorations(false)
-    .transparent(true)
-    .background_color(Color(0, 0, 0, 0))
-    .shadow(false)
-    .always_on_top(true)
-    .resizable(false)
-    .skip_taskbar(true)
-    .initialization_script("window.__ZENTICK_MODE__ = 'widget';")
-    .build()
-    .ok()?;
-
-    let app_handle = app.clone();
-    win.on_window_event(move |event| {
-        if let WindowEvent::CloseRequested { api, .. } = event {
-            let quitting = app_handle
-                .try_state::<AppState>()
-                .map(|s| s.is_quitting.load(Ordering::Relaxed))
-                .unwrap_or(false);
-            if !quitting {
-                api.prevent_close();
-                if let Some(w) = app_handle.get_webview_window("widget") {
-                    let _ = w.hide();
-                }
-            }
-        }
-    });
-
-    Some(win)
 }
 
-fn ensure_main_window(app: &AppHandle, maximize: bool) -> Option<WebviewWindow> {
+fn show_main_window(app: &AppHandle, maximize: bool) {
     if let Some(w) = app.get_webview_window("widget") {
         let _ = w.hide();
     }
-
     if let Some(win) = app.get_webview_window("main") {
         let _ = win.unminimize();
         let _ = win.show();
@@ -151,41 +96,7 @@ fn ensure_main_window(app: &AppHandle, maximize: bool) -> Option<WebviewWindow> 
             let _ = win.maximize();
         }
         let _ = win.set_focus();
-        return Some(win);
     }
-
-    let win = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
-        .title("ZenTick — 港美A股实时看盘终端")
-        .inner_size(1440.0, 900.0)
-        .min_inner_size(1120.0, 700.0)
-        .background_color(Color(11, 14, 20, 255))
-        .initialization_script("window.__ZENTICK_MODE__ = 'full';")
-        .center()
-        .build()
-        .ok()?;
-
-    if maximize {
-        let _ = win.maximize();
-    }
-
-    let app_handle = app.clone();
-    win.on_window_event(move |event| {
-        if let WindowEvent::CloseRequested { api, .. } = event {
-            let quitting = app_handle
-                .try_state::<AppState>()
-                .map(|s| s.is_quitting.load(Ordering::Relaxed))
-                .unwrap_or(false);
-            if !quitting {
-                api.prevent_close();
-                if let Some(m) = app_handle.get_webview_window("main") {
-                    let _ = m.hide();
-                }
-                let _ = ensure_widget_window(&app_handle);
-            }
-        }
-    });
-
-    Some(win)
 }
 
 fn resize_widget_anchored(app: &AppHandle, expanded: bool) {
@@ -395,63 +306,64 @@ async fn set_active_symbol(symbol: String, state: State<'_, AppState>) -> Result
 }
 
 #[tauri::command]
-fn open_widget_mode(app: AppHandle) -> bool {
-    let _ = ensure_widget_window(&app);
+async fn open_widget_mode(app: AppHandle) -> Result<bool, String> {
+    show_widget_window(&app);
     if let Some(m) = app.get_webview_window("main") {
         let _ = m.hide();
     }
-    true
+    Ok(true)
 }
 
 #[tauri::command]
-fn open_full_mode(app: AppHandle) -> bool {
-    let _ = ensure_main_window(&app, true);
-    true
+async fn open_full_mode(app: AppHandle) -> Result<bool, String> {
+    show_main_window(&app, true);
+    Ok(true)
 }
 
 #[tauri::command]
-fn hide_to_tray(app: AppHandle) -> bool {
+async fn hide_to_tray(app: AppHandle) -> Result<bool, String> {
     if let Some(w) = app.get_webview_window("widget") {
         let _ = w.hide();
     }
     if let Some(m) = app.get_webview_window("main") {
         let _ = m.hide();
     }
-    true
+    Ok(true)
 }
 
 #[tauri::command]
-fn toggle_always_on_top(app: AppHandle) -> bool {
+async fn toggle_always_on_top(app: AppHandle) -> Result<bool, String> {
     if let Some(m) = app.get_webview_window("main") {
         let next = !m.is_always_on_top().unwrap_or(false);
         let _ = m.set_always_on_top(next);
-        return next;
+        return Ok(next);
     }
-    false
+    Ok(false)
 }
 
 #[tauri::command]
-fn get_always_on_top(app: AppHandle) -> bool {
-    app.get_webview_window("main")
+async fn get_always_on_top(app: AppHandle) -> Result<bool, String> {
+    Ok(app
+        .get_webview_window("main")
         .and_then(|m| m.is_always_on_top().ok())
-        .unwrap_or(false)
+        .unwrap_or(false))
 }
 
 #[tauri::command]
-fn set_widget_expanded(expanded: bool, app: AppHandle) -> bool {
+async fn set_widget_expanded(expanded: bool, app: AppHandle) -> Result<bool, String> {
     if expanded {
         trigger_smooth_expand(&app);
     } else {
         trigger_smooth_collapse(&app);
     }
-    expanded
+    Ok(expanded)
 }
 
 #[tauri::command]
-fn set_widget_locked(locked: bool, state: State<'_, AppState>) -> bool {
+async fn set_widget_locked(locked: bool, state: State<'_, AppState>) -> Result<bool, String> {
     let mut ctrl = state.widget_ctrl.lock().unwrap();
     ctrl.locked = locked;
-    locked
+    Ok(locked)
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -473,6 +385,87 @@ pub fn run() {
                 is_quitting: is_quitting.clone(),
             });
 
+            let force_full = std::env::args().any(|a| a == "--full");
+
+            // Pre-create BOTH windows in setup() so runtime show/hide NEVER deadlocks Windows WebView2
+            let (start_x, start_y) = app
+                .primary_monitor()
+                .ok()
+                .flatten()
+                .map(|m| {
+                    let scale = m.scale_factor();
+                    let wa = m.work_area();
+                    let wa_x = wa.position.x as f64 / scale;
+                    let wa_y = wa.position.y as f64 / scale;
+                    let wa_w = wa.size.width as f64 / scale;
+                    (wa_x + wa_w - COLLAPSED_W - 24.0, wa_y + 24.0)
+                })
+                .unwrap_or((1000.0, 24.0));
+
+            let widget_win = WebviewWindowBuilder::new(
+                app,
+                "widget",
+                WebviewUrl::App("index.html".into()),
+            )
+            .title("ZenTick 灵动看盘")
+            .inner_size(COLLAPSED_W, COLLAPSED_H)
+            .position(start_x, start_y)
+            .decorations(false)
+            .transparent(true)
+            .shadow(false)
+            .always_on_top(true)
+            .resizable(false)
+            .skip_taskbar(true)
+            .visible(!force_full)
+            .initialization_script("window.__ZENTICK_MODE__ = 'widget';")
+            .build()?;
+
+            let app_for_widget = app.handle().clone();
+            widget_win.on_window_event(move |event| {
+                if let WindowEvent::CloseRequested { api, .. } = event {
+                    let quitting = app_for_widget
+                        .try_state::<AppState>()
+                        .map(|s| s.is_quitting.load(Ordering::Relaxed))
+                        .unwrap_or(false);
+                    if !quitting {
+                        api.prevent_close();
+                        if let Some(w) = app_for_widget.get_webview_window("widget") {
+                            let _ = w.hide();
+                        }
+                    }
+                }
+            });
+
+            let main_win = WebviewWindowBuilder::new(
+                app,
+                "main",
+                WebviewUrl::App("index.html".into()),
+            )
+            .title("ZenTick — 港美A股实时看盘终端")
+            .inner_size(1440.0, 900.0)
+            .min_inner_size(1120.0, 700.0)
+            .center()
+            .visible(force_full)
+            .initialization_script("window.__ZENTICK_MODE__ = 'full';")
+            .build()?;
+
+            let app_for_main = app.handle().clone();
+            main_win.on_window_event(move |event| {
+                if let WindowEvent::CloseRequested { api, .. } = event {
+                    let quitting = app_for_main
+                        .try_state::<AppState>()
+                        .map(|s| s.is_quitting.load(Ordering::Relaxed))
+                        .unwrap_or(false);
+                    if !quitting {
+                        api.prevent_close();
+                        if let Some(m) = app_for_main.get_webview_window("main") {
+                            let _ = m.hide();
+                        }
+                        show_widget_window(&app_for_main);
+                    }
+                }
+            });
+
             // Build System Tray
             let open_full_i = MenuItem::with_id(app, "open_full", "打开完整看盘终端", true, None::<&str>)?;
             let show_widget_i = MenuItem::with_id(app, "show_widget", "显示悬浮胶囊", true, None::<&str>)?;
@@ -487,10 +480,10 @@ pub fn run() {
                 .show_menu_on_left_click(false)
                 .on_menu_event(|app, event| match event.id.as_ref() {
                     "open_full" => {
-                        let _ = ensure_main_window(app, true);
+                        show_main_window(app, true);
                     }
                     "show_widget" => {
-                        let _ = ensure_widget_window(app);
+                        show_widget_window(app);
                     }
                     "hide_widget" => {
                         if let Some(w) = app.get_webview_window("widget") {
@@ -512,7 +505,7 @@ pub fn run() {
                         ..
                     } = event
                     {
-                        let _ = ensure_main_window(tray.app_handle(), true);
+                        show_main_window(tray.app_handle(), true);
                     }
                 });
 
@@ -520,14 +513,6 @@ pub fn run() {
                 tray_builder = tray_builder.icon(icon.clone());
             }
             let _tray = tray_builder.build(app)?;
-
-            // Start in floating capsule mode by default (or full mode if --full passed)
-            let force_full = std::env::args().any(|a| a == "--full");
-            if force_full {
-                let _ = ensure_main_window(app.handle(), false);
-            } else {
-                let _ = ensure_widget_window(app.handle());
-            }
 
             // Background task 1: Poll live EastMoney / Yahoo quotes every 8s
             let handle_live = app.handle().clone();
