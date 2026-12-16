@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   Activity,
+  ArrowUpCircle,
   PictureInPicture2,
   Pin,
   PinOff,
@@ -24,6 +25,9 @@ interface TopBarProps {
   onSelectSearchResult: (item: SearchResult) => void;
   watchlistSymbols: Set<string>;
   onOpenWidgetMode: () => void;
+  hasUpdate: boolean;
+  latestVersion?: string;
+  onOpenUpdateModal: () => void;
 }
 
 export const TopBar: React.FC<TopBarProps> = ({
@@ -36,6 +40,9 @@ export const TopBar: React.FC<TopBarProps> = ({
   onSelectSearchResult,
   watchlistSymbols,
   onOpenWidgetMode,
+  hasUpdate,
+  latestVersion,
+  onOpenUpdateModal,
 }) => {
   const [query, setQuery] = useState('');
   const [results, setResults] = useState<SearchResult[]>([]);
@@ -300,6 +307,20 @@ export const TopBar: React.FC<TopBarProps> = ({
           </span>
           {connected && <Activity className="w-3 h-3 animate-pulse" />}
         </div>
+
+        {/* Update Available / Check Update Button */}
+        <button
+          onClick={onOpenUpdateModal}
+          title={hasUpdate ? `发现新版本 v${latestVersion}，点击查看更新` : '检查新版本'}
+          className={`h-7 px-2 rounded-md text-[11px] font-medium flex items-center gap-1 transition-colors cursor-pointer border ${
+            hasUpdate
+              ? 'bg-emerald-500/20 hover:bg-emerald-500/30 border-emerald-400/50 text-emerald-300 animate-pulse'
+              : 'bg-[#182032] hover:bg-[#222d45] border-slate-700/70 text-slate-400 hover:text-slate-200'
+          }`}
+        >
+          <ArrowUpCircle className="w-3.5 h-3.5" />
+          {hasUpdate && <span className="hidden md:inline">v{latestVersion}</span>}
+        </button>
 
         {/* Floating Desktop Widget Mode Button */}
         <button

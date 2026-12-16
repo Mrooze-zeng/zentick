@@ -6,7 +6,9 @@ import { MobileTerminal } from './components/MobileTerminal';
 import { OrderBookPanel } from './components/OrderBookPanel';
 import { StockHeader } from './components/StockHeader';
 import { TopBar } from './components/TopBar';
+import { UpdateModal } from './components/UpdateModal';
 import { WatchlistPanel } from './components/WatchlistPanel';
+import { useAppUpdater } from './hooks/useAppUpdater';
 import { useMarketStream } from './hooks/useMarketStream';
 import { desktopBridge } from './services/desktopBridge';
 import { ColorScheme, SearchResult } from './types';
@@ -106,6 +108,9 @@ const FullTerminal: React.FC<{ onOpenWebWidgetPreview: () => void }> = ({
   const [selectedSymbol, setSelectedSymbol] = useState<string>('00700.HK');
   const initializedSelectionRef = useRef(false);
   const [colorScheme, setColorScheme] = useState<ColorScheme>('cn');
+  const [updateModalOpen, setUpdateModalOpen] = useState(false);
+
+  const updater = useAppUpdater();
 
   const {
     connected,
@@ -173,6 +178,14 @@ const FullTerminal: React.FC<{ onOpenWebWidgetPreview: () => void }> = ({
         onSelectSearchResult={handleSelectSearchResult}
         watchlistSymbols={watchlistSymbols}
         onOpenWidgetMode={handleOpenWidgetMode}
+        hasUpdate={updater.showBadge}
+        latestVersion={updater.updateInfo?.latestVersion}
+        onOpenUpdateModal={() => {
+          setUpdateModalOpen(true);
+          if (!updater.updateInfo) {
+            void updater.checkForUpdate(true);
+          }
+        }}
       />
 
       <div className="flex-1 min-h-0 flex overflow-hidden">
@@ -213,6 +226,19 @@ const FullTerminal: React.FC<{ onOpenWebWidgetPreview: () => void }> = ({
           colorScheme={colorScheme}
         />
       </div>
+
+      <UpdateModal
+        open={updateModalOpen}
+        info={updater.updateInfo}
+        checking={updater.checking}
+        updating={updater.updating}
+        progress={updater.progress}
+        error={updater.error}
+        onClose={() => setUpdateModalOpen(false)}
+        onStartUpdate={() => void updater.startUpdate()}
+        onRecheck={() => void updater.checkForUpdate(true)}
+        onDismiss={updater.dismissUpdate}
+      />
     </div>
   );
 };

@@ -4,6 +4,7 @@ mod models;
 mod providers;
 mod simulator;
 mod trading_session;
+mod updater;
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -431,6 +432,53 @@ async fn set_widget_locked(_locked: bool, _state: State<'_, AppState>) -> Result
     }
 }
 
+#[tauri::command]
+async fn check_update() -> Result<updater::UpdateInfo, String> {
+    updater::fetch_latest_release().await
+}
+
+#[tauri::command]
+async fn perform_update(
+    download_url: Option<String>,
+    asset_name: Option<String>,
+    html_url: String,
+    app: AppHandle,
+) -> Result<String, String> {
+    #[cfg(target_os = "windows")]
+    {
+        if let (Some(url), Some(name)) = (download_url, asset_name) {
+            if name.to_lowercase().ends_with(".exe") {
+                let handle = app.clone();
+                let dest = updater::download_asset_to_temp(&url, &name, move |progress| {
+                    let _ = handle.emit("update://progress", &progress);
+                })
+                .await?;
+
+                std::process::Command::new(&dest)
+                    .spawn()
+                    .map_err(|e| format!("启动安装程序失败: {}", e))?;
+
+                // Exit current instance cleanly so installer can overwrite files
+                let exit_handle = app.clone();
+                tauri::async_runtime::spawn(async move {
+                    tokio::time::sleep(Duration::from_millis(600)).await;
+                    if let Some(st) = exit_handle.try_state::<AppState>() {
+                        st.is_quitting.store(true, Ordering::Relaxed);
+                    }
+                    exit_handle.exit(0);
+                });
+
+                return Ok("installing".into());
+            }
+        }
+    }
+
+    let target = download_url.unwrap_or(html_url);
+    let _ = updater::open_url_in_browser(&target);
+    let _ = app;
+    Ok(target)
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -702,6 +750,20 @@ pub fn run() {
                 }
             });
 
+            // Shared Background Task 3 (Desktop + Mobile): Auto-check GitHub Releases on startup & every 6h
+            let handle_update = app.handle().clone();
+            tauri::async_runtime::spawn(async move {
+                tokio::time::sleep(Duration::from_secs(8)).await;
+                loop {
+                    if let Ok(info) = updater::fetch_latest_release().await {
+                        if info.has_update {
+                            let _ = handle_update.emit("app://update-available", &info);
+                        }
+                    }
+                    tokio::time::sleep(Duration::from_secs(6 * 3600)).await;
+                }
+            });
+
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -720,6 +782,8 @@ pub fn run() {
             get_always_on_top,
             set_widget_expanded,
             set_widget_locked,
+            check_update,
+            perform_update,
         ])
         .run(tauri::generate_context!())
         .expect("error while running ZenTick");

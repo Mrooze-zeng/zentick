@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
+  ArrowUpCircle,
   BarChart3,
   CandlestickChart,
   Layers,
@@ -11,6 +12,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
+import { useAppUpdater } from '../hooks/useAppUpdater';
 import { useMarketStream } from '../hooks/useMarketStream';
 import { ColorScheme, SearchResult } from '../types';
 import {
@@ -39,6 +41,7 @@ export const MobileTerminal: React.FC = () => {
   const [searchQuery, setSearchQuery] = useState('');
   const [searchResults, setSearchResults] = useState<SearchResult[]>([]);
   const [searching, setSearching] = useState(false);
+  const updater = useAppUpdater();
 
   const {
     connected,
@@ -151,6 +154,30 @@ export const MobileTerminal: React.FC = () => {
           </button>
         </div>
       </header>
+
+      {/* Mobile Update Banner */}
+      {updater.showBadge && updater.updateInfo && (
+        <div className="px-3 py-1.5 bg-emerald-500/15 border-b border-emerald-500/30 flex items-center justify-between gap-2 text-xs shrink-0">
+          <div className="flex items-center gap-1.5 text-emerald-300 min-w-0">
+            <ArrowUpCircle className="w-3.5 h-3.5 shrink-0" />
+            <span className="truncate">发现新版本 v{updater.updateInfo.latestVersion}</span>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              onClick={() => void updater.startUpdate()}
+              className="px-2 py-0.5 rounded bg-emerald-500 text-slate-950 font-semibold text-[11px]"
+            >
+              立即更新
+            </button>
+            <button
+              onClick={updater.dismissUpdate}
+              className="text-slate-400 p-0.5"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Main Content Area */}
       <div className="flex-1 min-h-0 flex flex-col overflow-hidden">

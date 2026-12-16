@@ -4,6 +4,25 @@ export interface WidgetAnimState {
   origin: string;
 }
 
+export interface UpdateInfo {
+  hasUpdate: boolean;
+  currentVersion: string;
+  latestVersion: string;
+  releaseName: string;
+  releaseNotes: string;
+  htmlUrl: string;
+  downloadUrl: string | null;
+  assetName: string | null;
+  publishedAt: string;
+}
+
+export interface UpdateProgress {
+  downloaded: number;
+  total: number;
+  percent: number;
+  stage: string;
+}
+
 interface TauriGlobal {
   core?: {
     invoke: <T = unknown>(cmd: string, args?: Record<string, unknown>) => Promise<T>;
@@ -101,6 +120,54 @@ export const desktopBridge = {
     if (win?.startDragging) {
       win.startDragging().catch(() => {});
     }
+  },
+
+  async checkUpdate(): Promise<UpdateInfo | null> {
+    if (isTauriApp()) {
+      return tauriInvoke<UpdateInfo>('check_update');
+    }
+    return null;
+  },
+
+  async performUpdate(info: UpdateInfo): Promise<string> {
+    if (isTauriApp()) {
+      return tauriInvoke<string>('perform_update', {
+        downloadUrl: info.downloadUrl,
+        assetName: info.assetName,
+        htmlUrl: info.htmlUrl,
+      });
+    }
+    const target = info.downloadUrl || info.htmlUrl;
+    window.open(target, '_blank', 'noopener,noreferrer');
+    return target;
+  },
+
+  onUpdateAvailable(cb: (info: UpdateInfo) => void): () => void {
+    if (!isTauriApp()) return () => {};
+    let unlisten: (() => void) | null = null;
+    let disposed = false;
+    tauriListen<UpdateInfo>('app://update-available', cb).then((fn) => {
+      if (disposed) fn();
+      else unlisten = fn;
+    });
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
+  },
+
+  onUpdateProgress(cb: (progress: UpdateProgress) => void): () => void {
+    if (!isTauriApp()) return () => {};
+    let unlisten: (() => void) | null = null;
+    let disposed = false;
+    tauriListen<UpdateProgress>('update://progress', cb).then((fn) => {
+      if (disposed) fn();
+      else unlisten = fn;
+    });
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
   },
 
   onWidgetExpandedChanged(cb: (state: WidgetAnimState) => void): () => void {

@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
+  ArrowUpCircle,
   GripHorizontal,
   Lock,
   Maximize2,
@@ -13,6 +14,7 @@ import {
   X,
 } from 'lucide-react';
 import { ChinaOverviewChart } from './ChinaOverviewChart';
+import { useAppUpdater } from '../hooks/useAppUpdater';
 import { useMarketStream } from '../hooks/useMarketStream';
 import { desktopBridge } from '../services/desktopBridge';
 import { ColorScheme, KlineBar, KlineInterval, SearchResult } from '../types';
@@ -86,6 +88,7 @@ export const DesktopWidget: React.FC<DesktopWidgetProps> = ({ onExitWebPreview }
   const leaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const isDesktop = desktopBridge.isDesktop();
+  const updater = useAppUpdater();
 
   const {
     connected,
@@ -496,6 +499,21 @@ export const DesktopWidget: React.FC<DesktopWidgetProps> = ({ onExitWebPreview }
           </div>
 
           <div className="widget-no-drag flex items-center gap-1 shrink-0">
+            {updater.showBadge && updater.updateInfo && (
+              <button
+                onClick={() => void updater.startUpdate()}
+                disabled={updater.updating}
+                title={`发现新版本 v${updater.updateInfo.latestVersion}，点击立即更新`}
+                className="h-6 px-1.5 rounded text-[10px] font-semibold bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/50 text-emerald-300 flex items-center gap-1 cursor-pointer"
+              >
+                <ArrowUpCircle className="w-3 h-3" />
+                <span>
+                  {updater.updating && updater.progress
+                    ? `${updater.progress.percent}%`
+                    : `v${updater.updateInfo.latestVersion}`}
+                </span>
+              </button>
+            )}
             <button
               onClick={() => setColorScheme((s) => (s === 'cn' ? 'us' : 'cn'))}
               title="切换红涨绿跌 / 绿涨红跌"
@@ -532,6 +550,22 @@ export const DesktopWidget: React.FC<DesktopWidgetProps> = ({ onExitWebPreview }
             )}
           </div>
         </div>
+
+        {/* Update Progress Bar in Widget */}
+        {updater.updating && updater.progress && (
+          <div className="px-2.5 py-1 bg-emerald-500/10 border-b border-emerald-500/30 shrink-0">
+            <div className="flex items-center justify-between text-[10px] text-emerald-300 tabular-nums mb-0.5">
+              <span>{updater.progress.stage === 'launching' ? '正在启动更新程序...' : '正在下载新版本...'}</span>
+              <span>{updater.progress.percent}%</span>
+            </div>
+            <div className="h-1 w-full rounded-full bg-slate-800 overflow-hidden">
+              <div
+                className="h-full bg-emerald-400 transition-all duration-200"
+                style={{ width: `${updater.progress.percent}%` }}
+              />
+            </div>
+          </div>
+        )}
 
         {/* China A-Share Major Indices (中国大盘) */}
         <div className="px-2.5 pt-2 pb-1.5 bg-[#0b0f18] border-b border-slate-800/80 shrink-0 space-y-1.5">
