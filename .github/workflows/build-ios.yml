@@ -3,6 +3,9 @@ name: Build ZenTick iOS (Unsigned IPA)
 on:
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build-ios-ipa:
     runs-on: macos-latest
@@ -96,3 +99,13 @@ jobs:
           name: ZenTick-iOS-Unsigned-IPA
           path: |
             release/*.ipa
+
+      - name: Attach unsigned iOS IPA to latest GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          LATEST_TAG=$(gh release list --limit 1 --json tagName --jq '.[0].tagName')
+          if [ -n "$LATEST_TAG" ]; then
+            echo "Uploading iOS IPA to latest release: $LATEST_TAG"
+            gh release upload "$LATEST_TAG" release/*.ipa --clobber
+          fi
