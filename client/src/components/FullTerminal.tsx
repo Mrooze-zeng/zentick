@@ -1,8 +1,9 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useAppUpdater } from '../hooks/useAppUpdater';
+import { useColorScheme } from '../hooks/useColorScheme';
 import { useMarketStream } from '../hooks/useMarketStream';
 import { desktopBridge } from '../services/desktopBridge';
-import { ColorScheme, SearchResult } from '../types';
+import { SearchResult } from '../types';
 import { CapitalFlowPanel } from './CapitalFlowPanel';
 import { ChartPanel } from './ChartPanel';
 import { OrderBookPanel } from './OrderBookPanel';
@@ -16,7 +17,7 @@ export const FullTerminal: React.FC<{ onOpenWebWidgetPreview: () => void }> = ({
 }) => {
   const [selectedSymbol, setSelectedSymbol] = useState<string>('00700.HK');
   const initializedSelectionRef = useRef(false);
-  const [colorScheme, setColorScheme] = useState<ColorScheme>('cn');
+  const [colorScheme, toggleColorScheme] = useColorScheme();
   const [updateModalOpen, setUpdateModalOpen] = useState(false);
 
   const updater = useAppUpdater();
@@ -82,7 +83,7 @@ export const FullTerminal: React.FC<{ onOpenWebWidgetPreview: () => void }> = ({
         status={status}
         connected={connected}
         colorScheme={colorScheme}
-        onToggleColorScheme={() => setColorScheme((s) => (s === 'cn' ? 'us' : 'cn'))}
+        onToggleColorScheme={toggleColorScheme}
         onSearch={searchStocks}
         onSelectSearchResult={handleSelectSearchResult}
         watchlistSymbols={watchlistSymbols}

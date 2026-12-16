@@ -1,4 +1,4 @@
-const CACHE_NAME = 'zentick-pwa-v1';
+const CACHE_NAME = 'zentick-pwa-__ZENTICK_BUILD_ID__';
 
 self.addEventListener('install', (event) => {
   self.skipWaiting();
@@ -20,12 +20,29 @@ self.addEventListener('activate', (event) => {
   );
 });
 
-// Network-first for HTML/JS/CSS so updates arrive promptly; fallback to cache offline
+// Cache-first for Vite content-hashed assets (/assets/*); network-first for HTML/manifest
 self.addEventListener('fetch', (event) => {
   const req = event.request;
   if (req.method !== 'GET') return;
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
+
+  if (url.pathname.includes('/assets/')) {
+    event.respondWith(
+      caches.match(req).then(
+        (cached) =>
+          cached ||
+          fetch(req).then((res) => {
+            if (res.ok) {
+              const clone = res.clone();
+              caches.open(CACHE_NAME).then((cache) => cache.put(req, clone));
+            }
+            return res;
+          })
+      )
+    );
+    return;
+  }
 
   event.respondWith(
     fetch(req)

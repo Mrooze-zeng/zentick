@@ -17,7 +17,7 @@ interface WatchlistPanelProps {
 
 type FilterTab = 'ALL' | 'HK' | 'US' | 'CN';
 
-export const WatchlistPanel: React.FC<WatchlistPanelProps> = ({
+export const WatchlistPanel: React.FC<WatchlistPanelProps> = React.memo(({
   watchlist,
   selectedSymbol,
   priceDirections,
@@ -287,4 +287,4 @@ export const WatchlistPanel: React.FC<WatchlistPanelProps> = ({
       </div>
     </aside>
   );
-};
+});

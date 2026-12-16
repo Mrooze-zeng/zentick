@@ -15,9 +15,10 @@ import {
 } from 'lucide-react';
 import { ChinaOverviewChart } from './ChinaOverviewChart';
 import { useAppUpdater } from '../hooks/useAppUpdater';
+import { useColorScheme } from '../hooks/useColorScheme';
 import { useMarketStream } from '../hooks/useMarketStream';
 import { desktopBridge } from '../services/desktopBridge';
-import { ColorScheme, KlineBar, KlineInterval, SearchResult } from '../types';
+import { KlineBar, KlineInterval, SearchResult } from '../types';
 import {
   formatAmount,
   formatPct,
@@ -73,7 +74,7 @@ export const DesktopWidget: React.FC<DesktopWidgetProps> = ({ onExitWebPreview }
   const [chartInterval, setChartInterval] = useState<KlineInterval>('intraday');
   const [chartBars, setChartBars] = useState<KlineBar[]>([]);
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
-  const [colorScheme, setColorScheme] = useState<ColorScheme>('cn');
+  const [colorScheme, toggleColorScheme] = useColorScheme();
   const [marketTab, setMarketTab] = useState<'ALL' | 'HK' | 'US' | 'CN'>('ALL');
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
@@ -515,7 +516,7 @@ export const DesktopWidget: React.FC<DesktopWidgetProps> = ({ onExitWebPreview }
               </button>
             )}
             <button
-              onClick={() => setColorScheme((s) => (s === 'cn' ? 'us' : 'cn'))}
+              onClick={toggleColorScheme}
               title="切换红涨绿跌 / 绿涨红跌"
               className="h-6 px-1.5 rounded text-[10px] bg-slate-800/90 hover:bg-slate-700 text-slate-200 cursor-pointer"
             >

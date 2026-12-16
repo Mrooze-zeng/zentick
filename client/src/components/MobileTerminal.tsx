@@ -15,8 +15,9 @@ import {
   X,
 } from 'lucide-react';
 import { useAppUpdater } from '../hooks/useAppUpdater';
+import { useColorScheme } from '../hooks/useColorScheme';
 import { useMarketStream } from '../hooks/useMarketStream';
-import { ColorScheme, SearchResult } from '../types';
+import { SearchResult } from '../types';
 import {
   formatAmount,
   formatPct,
@@ -37,7 +38,7 @@ export const MobileTerminal: React.FC = () => {
   const [tab, setTab] = useState<MobileTab>('watchlist');
   const [selectedSymbol, setSelectedSymbol] = useState<string>('00700.HK');
   const initializedRef = useRef(false);
-  const [colorScheme, setColorScheme] = useState<ColorScheme>('cn');
+  const [colorScheme, toggleColorScheme] = useColorScheme();
   const [marketFilter, setMarketFilter] = useState<'ALL' | 'HK' | 'US' | 'CN'>('ALL');
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
@@ -177,11 +178,11 @@ export const MobileTerminal: React.FC = () => {
             className="h-8 px-2.5 rounded-lg bg-[#0b0e14] border border-slate-700/80 text-xs text-slate-300 flex items-center gap-1.5"
           >
             <Search className="w-3.5 h-3.5 text-slate-400" />
-            <span>搜港/美股</span>
+            <span>搜港/美/A股</span>
           </button>
 
           <button
-            onClick={() => setColorScheme((s) => (s === 'cn' ? 'us' : 'cn'))}
+            onClick={toggleColorScheme}
             className="h-8 px-2 rounded-lg text-[11px] font-medium bg-[#182032] border border-slate-700/70 text-slate-200"
           >
             {colorScheme === 'cn' ? '红涨' : '绿涨'}
@@ -344,7 +345,9 @@ export const MobileTerminal: React.FC = () => {
                             className={`text-[9px] px-1 rounded font-semibold ${
                               q.market === 'HK'
                                 ? 'bg-cyan-500/15 text-cyan-300'
-                                : 'bg-indigo-500/15 text-indigo-300'
+                                : q.market === 'CN'
+                                  ? 'bg-amber-500/15 text-amber-300'
+                                  : 'bg-indigo-500/15 text-indigo-300'
                             }`}
                           >
                             {q.market}
@@ -659,7 +662,9 @@ export const MobileTerminal: React.FC = () => {
                         className={`text-[10px] px-1 py-0.5 rounded font-semibold ${
                           item.market === 'HK'
                             ? 'bg-cyan-500/15 text-cyan-300'
-                            : 'bg-indigo-500/15 text-indigo-300'
+                            : item.market === 'CN'
+                              ? 'bg-amber-500/15 text-amber-300'
+                              : 'bg-indigo-500/15 text-indigo-300'
                         }`}
                       >
                         {item.market}

@@ -190,6 +190,10 @@ export class WebMarketEngine {
   private cnOverview: ChinaMarketOverview | null = null;
   private liveHits = 0;
   private tickSeq = 0;
+  private klineCache = new Map<
+    string,
+    { data: { bars: KlineBar[]; source: string }; expiresAt: number }
+  >();
 
   constructor() {
     for (const idx of DEFAULT_INDICES) this.catalog.set(idx.symbol, idx);
@@ -548,6 +552,23 @@ export class WebMarketEngine {
     const meta = this.catalog.get(symbol);
     if (!meta) return { bars: [], source: 'simulated' };
 
+    const cacheKey = `${symbol}:${interval}`;
+    const now = Date.now();
+    const cached = this.klineCache.get(cacheKey);
+    if (cached && cached.expiresAt > now) {
+      return cached.data;
+    }
+
+    const saveCache = (data: { bars: KlineBar[]; source: string }) => {
+      const ttl = data.source === 'eastmoney' ? 15_000 : 5_000;
+      if (this.klineCache.size >= 48) {
+        const oldestKey = this.klineCache.keys().next().value;
+        if (oldestKey) this.klineCache.delete(oldestKey);
+      }
+      this.klineCache.set(cacheKey, { data, expiresAt: Date.now() + ttl });
+      return data;
+    };
+
     if (interval === 'intraday') {
       const url = `https://push2his.eastmoney.com/api/qt/stock/trends2/get?secid=${encodeURIComponent(meta.secid)}&fields1=f1,f2,f3,f4,f5,f6,f7,f8,f9,f10,f11,f12,f13&fields2=f51,f52,f53,f54,f55,f56,f57,f58&ndays=1`;
       const json = await fetchJsonp<{ data?: { trends?: string[] } }>(url);
@@ -567,7 +588,7 @@ export class WebMarketEngine {
             };
           })
           .filter((b) => Number.isFinite(b.close) && b.close > 0 && isValidTradingMinute(b.time, meta.market));
-        if (bars.length > 0) return { bars, source: 'eastmoney' };
+        if (bars.length > 0) return saveCache({ bars, source: 'eastmoney' });
       }
     } else {
       const kltMap: Record<Exclude<KlineInterval, 'intraday'>, number> = { '1m': 1, '5m': 5, '15m': 15, '1h': 60, '1D': 101, '1W': 102 };
@@ -581,7 +602,7 @@ export class WebMarketEngine {
             return { time: parseEmDt(dt, meta.market), open: Number(o), high: Number(h), low: Number(l), close: Number(c), volume: Number(v) || 0 };
           })
           .filter((b) => Number.isFinite(b.close) && b.close > 0);
-        if (bars.length > 0) return { bars, source: 'eastmoney' };
+        if (bars.length > 0) return saveCache({ bars, source: 'eastmoney' });
       }
     }
 
@@ -605,7 +626,7 @@ export class WebMarketEngine {
       });
       p = prev;
     }
-    return { bars, source: 'simulated' };
+    return saveCache({ bars, source: 'simulated' });
   }
 
   async searchStocks(query: string): Promise<SearchResult[]> {

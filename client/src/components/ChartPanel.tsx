@@ -3,6 +3,7 @@ import {
   ColorType,
   CrosshairMode,
   IChartApi,
+  IPriceLine,
   ISeriesApi,
   LineStyle,
   PriceScaleMode,
@@ -53,7 +54,7 @@ function calcMA(bars: KlineBar[], period: number) {
   return result;
 }
 
-export const ChartPanel: React.FC<ChartPanelProps> = ({
+export const ChartPanel: React.FC<ChartPanelProps> = React.memo(({
   symbol,
   quote,
   colorScheme,
@@ -76,6 +77,9 @@ export const ChartPanel: React.FC<ChartPanelProps> = ({
   const containerRef = useRef<HTMLDivElement>(null);
   const chartRef = useRef<IChartApi | null>(null);
   const mainSeriesRef = useRef<ISeriesApi<'Candlestick'> | ISeriesApi<'Area'> | null>(null);
+  const prevCloseLineRef = useRef<IPriceLine | null>(null);
+  const prevCloseRef = useRef<number | null>(null);
+  prevCloseRef.current = quote?.prevClose && quote.prevClose > 0 ? quote.prevClose : null;
   const lastBarRef = useRef<KlineBar | null>(null);
 
   // Fetch kline data when symbol or interval changes
@@ -199,9 +203,9 @@ export const ChartPanel: React.FC<ChartPanelProps> = ({
             value: b.close,
           }))
         );
-        if (quote?.prevClose && quote.prevClose > 0) {
-          area.createPriceLine({
-            price: quote.prevClose,
+        if (prevCloseRef.current && prevCloseRef.current > 0) {
+          prevCloseLineRef.current = area.createPriceLine({
+            price: prevCloseRef.current,
             color: '#64748b',
             lineWidth: 1,
             lineStyle: LineStyle.Dashed,
@@ -272,15 +276,10 @@ export const ChartPanel: React.FC<ChartPanelProps> = ({
     }
 
     // Crosshair hover readout with real-time percentage change
-    const barByTime = new Map<number, { bar: KlineBar; prevClose: number }>();
+    const barByTime = new Map<number, { bar: KlineBar; fallbackClose: number }>();
     for (let i = 0; i < bars.length; i++) {
-      const refClose =
-        interval === 'intraday' && quote?.prevClose && quote.prevClose > 0
-          ? quote.prevClose
-          : i > 0
-            ? bars[i - 1].close
-            : bars[i].open || bars[i].close;
-      barByTime.set(bars[i].time, { bar: bars[i], prevClose: refClose });
+      const fallbackClose = i > 0 ? bars[i - 1].close : bars[i].open || bars[i].close;
+      barByTime.set(bars[i].time, { bar: bars[i], fallbackClose });
     }
 
     chart.subscribeCrosshairMove((param) => {
@@ -293,8 +292,12 @@ export const ChartPanel: React.FC<ChartPanelProps> = ({
         setHoverInfo(null);
         return;
       }
-      const { bar, prevClose } = entry;
-      const changePct = prevClose > 0 ? ((bar.close - prevClose) / prevClose) * 100 : 0;
+      const { bar, fallbackClose } = entry;
+      const refClose =
+        interval === 'intraday' && prevCloseRef.current && prevCloseRef.current > 0
+          ? prevCloseRef.current
+          : fallbackClose;
+      const changePct = refClose > 0 ? ((bar.close - refClose) / refClose) * 100 : 0;
       setHoverInfo({
         price: bar.close,
         changePct,
@@ -316,12 +319,37 @@ export const ChartPanel: React.FC<ChartPanelProps> = ({
 
     return () => {
       observer.disconnect();
+      prevCloseLineRef.current = null;
       mainSeriesRef.current = null;
       chartRef.current = null;
       setHoverInfo(null);
       chart.remove();
     };
-  }, [bars, interval, showMA, colorScheme, percentAxis, quote?.prevClose]);
+  }, [bars, interval, showMA, colorScheme, percentAxis]);
+
+  // Sync prevClose reference line in place without recreating the chart
+  useEffect(() => {
+    if (interval !== 'intraday' || !mainSeriesRef.current) return;
+    const pc = quote?.prevClose;
+    if (!pc || pc <= 0) return;
+    const series = mainSeriesRef.current as ISeriesApi<'Area'>;
+    try {
+      if (prevCloseLineRef.current) {
+        prevCloseLineRef.current.applyOptions({ price: pc });
+      } else {
+        prevCloseLineRef.current = series.createPriceLine({
+          price: pc,
+          color: '#64748b',
+          lineWidth: 1,
+          lineStyle: LineStyle.Dashed,
+          axisLabelVisible: true,
+          title: '昨收 0.00%',
+        });
+      }
+    } catch {
+      // ignore if chart is re-initializing
+    }
+  }, [quote?.prevClose, interval, bars.length]);
 
   // Live update latest bar when quote ticks
   useEffect(() => {
@@ -524,4 +552,4 @@ export const ChartPanel: React.FC<ChartPanelProps> = ({
       </div>
     </section>
   );
-};
+});

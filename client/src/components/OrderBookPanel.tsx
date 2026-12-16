@@ -14,7 +14,7 @@ interface OrderBookPanelProps {
   colorScheme: ColorScheme;
 }
 
-export const OrderBookPanel: React.FC<OrderBookPanelProps> = ({
+export const OrderBookPanel: React.FC<OrderBookPanelProps> = React.memo(({
   quote,
   orderBook,
   ticks,
@@ -230,4 +230,4 @@ export const OrderBookPanel: React.FC<OrderBookPanelProps> = ({
       </div>
     </aside>
   );
-};
+});

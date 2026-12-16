@@ -15,7 +15,7 @@ function formatTurnoverTrillion(amount: number): string {
   return `${Math.round(amount).toLocaleString()}`;
 }
 
-export const ChinaOverviewChart: React.FC<ChinaOverviewChartProps> = ({
+export const ChinaOverviewChart: React.FC<ChinaOverviewChartProps> = React.memo(({
   overview,
   colorScheme,
   compact = false,
@@ -136,4 +136,4 @@ export const ChinaOverviewChart: React.FC<ChinaOverviewChartProps> = ({
       </div>
     </div>
   );
-};
+});

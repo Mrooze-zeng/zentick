@@ -2,6 +2,7 @@ use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
@@ -55,7 +56,15 @@ impl MarketInner {
             custom_stocks,
         };
         if let Ok(text) = serde_json::to_string_pretty(&prefs) {
-            let _ = fs::write(&self.prefs_path, text);
+            let tmp_path = self.prefs_path.with_extension("json.tmp");
+            if fs::write(&tmp_path, &text).is_ok() {
+                if fs::rename(&tmp_path, &self.prefs_path).is_err() {
+                    let _ = fs::write(&self.prefs_path, &text);
+                    let _ = fs::remove_file(&tmp_path);
+                }
+            } else {
+                let _ = fs::write(&self.prefs_path, &text);
+            }
         }
     }
 
@@ -187,6 +196,7 @@ impl MarketInner {
 pub struct MarketService {
     inner: Arc<RwLock<MarketInner>>,
     providers: Arc<PublicProviders>,
+    kline_cache: Arc<RwLock<HashMap<(String, String), (Instant, KlineResponse)>>>,
 }
 
 impl MarketService {
@@ -230,6 +240,7 @@ impl MarketService {
         Self {
             inner: Arc::new(RwLock::new(inner)),
             providers: Arc::new(PublicProviders::new()),
+            kline_cache: Arc::new(RwLock::new(HashMap::new())),
         }
     }
 
@@ -296,6 +307,16 @@ impl MarketService {
     }
 
     pub async fn get_klines(&self, symbol: &str, interval: &str) -> KlineResponse {
+        let cache_key = (symbol.to_string(), interval.to_string());
+        {
+            let cache = self.kline_cache.read().await;
+            if let Some((expires_at, cached)) = cache.get(&cache_key) {
+                if Instant::now() < *expires_at {
+                    return cached.clone();
+                }
+            }
+        }
+
         let meta = {
             let g = self.inner.read().await;
             g.catalog.get(symbol).cloned()
@@ -309,24 +330,44 @@ impl MarketService {
             };
         };
 
-        if let Some((bars, source)) = self.providers.fetch_klines(&m, interval).await {
-            return KlineResponse {
+        let resp = if let Some((bars, source)) = self.providers.fetch_klines(&m, interval).await {
+            KlineResponse {
                 symbol: symbol.into(),
                 interval: interval.into(),
                 bars,
                 source,
-            };
-        }
+            }
+        } else {
+            let mut g = self.inner.write().await;
+            let anchor_p = g.live_quotes.get(symbol).map(|q| q.price);
+            let bars = g.simulator.generate_klines(&m, interval, anchor_p);
+            KlineResponse {
+                symbol: symbol.into(),
+                interval: interval.into(),
+                bars,
+                source: "simulated".into(),
+            }
+        };
 
-        let mut g = self.inner.write().await;
-        let anchor_p = g.live_quotes.get(symbol).map(|q| q.price);
-        let bars = g.simulator.generate_klines(&m, interval, anchor_p);
-        KlineResponse {
-            symbol: symbol.into(),
-            interval: interval.into(),
-            bars,
-            source: "simulated".into(),
+        let ttl = if resp.source == "simulated" {
+            Duration::from_secs(5)
+        } else {
+            Duration::from_secs(15)
+        };
+        {
+            let mut cache = self.kline_cache.write().await;
+            if cache.len() >= 48 {
+                let now = Instant::now();
+                cache.retain(|_, (exp, _)| *exp > now);
+                if cache.len() >= 48 {
+                    if let Some(k) = cache.keys().next().cloned() {
+                        cache.remove(&k);
+                    }
+                }
+            }
+            cache.insert(cache_key, (Instant::now() + ttl, resp.clone()));
         }
+        resp
     }
 
     pub async fn search_stocks(&self, query: &str) -> Vec<SearchResult> {

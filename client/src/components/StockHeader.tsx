@@ -15,7 +15,7 @@ interface StockHeaderProps {
   colorScheme: ColorScheme;
 }
 
-export const StockHeader: React.FC<StockHeaderProps> = ({ quote, colorScheme }) => {
+export const StockHeader: React.FC<StockHeaderProps> = React.memo(({ quote, colorScheme }) => {
   if (!quote) {
     return (
       <div className="h-20 bg-[#101520] border-b border-slate-800/90 px-4 flex items-center text-slate-500 text-sm">
@@ -40,10 +40,12 @@ export const StockHeader: React.FC<StockHeaderProps> = ({ quote, colorScheme }) 
               className={`text-[10px] px-1.5 py-0.5 rounded font-semibold ${
                 quote.market === 'HK'
                   ? 'bg-cyan-500/15 text-cyan-300 border border-cyan-500/20'
-                  : 'bg-indigo-500/15 text-indigo-300 border border-indigo-500/20'
+                  : quote.market === 'CN'
+                    ? 'bg-amber-500/15 text-amber-300 border border-amber-500/20'
+                    : 'bg-indigo-500/15 text-indigo-300 border border-indigo-500/20'
               }`}
             >
-              {quote.market === 'HK' ? '港股' : '美股'}
+              {quote.market === 'HK' ? '港股' : quote.market === 'CN' ? 'A股' : '美股'}
             </span>
             <span className="text-[10px] px-1.5 py-0.5 rounded bg-slate-800 text-slate-400">
               {getSourceLabel(quote.source)}
@@ -104,4 +106,4 @@ export const StockHeader: React.FC<StockHeaderProps> = ({ quote, colorScheme }) 
       </div>
     </div>
   );
-};
+});

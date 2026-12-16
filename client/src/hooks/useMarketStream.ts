@@ -145,28 +145,77 @@ export function useMarketStream(selectedSymbol: string) {
         for (const q of [...idxs, ...wl]) initMap[q.symbol] = q;
         setQuotesMap((prev) => ({ ...prev, ...initMap }));
 
+        let syncing = false;
         const sync = async () => {
-          const { quotes, cnOverview: ov } = await engine.syncLiveQuotes();
-          if (disposed) return;
-          if (quotes.length > 0) mergeIncomingQuotes(quotes);
-          if (ov) setCnOverview(ov);
-          setStatus(engine.getStatus());
+          if (disposed || syncing || document.hidden) return;
+          syncing = true;
+          try {
+            const { quotes, cnOverview: ov } = await engine.syncLiveQuotes();
+            if (disposed) return;
+            if (quotes.length > 0) mergeIncomingQuotes(quotes);
+            if (ov) setCnOverview(ov);
+            setStatus(engine.getStatus());
+          } finally {
+            syncing = false;
+          }
         };
-        void sync();
-        pollTimer = setInterval(() => void sync(), 8000);
-        tickTimer = setInterval(() => {
+
+        const startTimers = () => {
+          if (pollTimer) clearInterval(pollTimer);
+          if (tickTimer) clearInterval(tickTimer);
+          pollTimer = setInterval(() => void sync(), 8000);
+          tickTimer = setInterval(() => {
+            if (disposed || document.hidden) return;
+            const step = engine.tickStep(selectedRef.current);
+            mergeIncomingQuotes(step.quotes);
+            if (step.orderBook) setOrderBook(step.orderBook);
+            if (step.capitalFlow) setCapitalFlow(step.capitalFlow);
+            if (step.tick) setTicks((prev) => [step.tick as TradeTick, ...prev].slice(0, 60));
+          }, 1500);
+        };
+
+        const stopTimers = () => {
+          if (pollTimer) {
+            clearInterval(pollTimer);
+            pollTimer = null;
+          }
+          if (tickTimer) {
+            clearInterval(tickTimer);
+            tickTimer = null;
+          }
+        };
+
+        const onVisibilityChange = () => {
           if (disposed) return;
-          const step = engine.tickStep(selectedRef.current);
-          mergeIncomingQuotes(step.quotes);
-          if (step.orderBook) setOrderBook(step.orderBook);
-          if (step.capitalFlow) setCapitalFlow(step.capitalFlow);
-          if (step.tick) setTicks((prev) => [step.tick as TradeTick, ...prev].slice(0, 60));
-        }, 1500);
+          if (document.hidden) {
+            stopTimers();
+          } else {
+            void sync();
+            startTimers();
+          }
+        };
+        document.addEventListener('visibilitychange', onVisibilityChange);
+
+        void sync();
+        if (!document.hidden) startTimers();
+
+        return () => {
+          document.removeEventListener('visibilitychange', onVisibilityChange);
+          stopTimers();
+        };
       }
 
-      void bootWeb();
+      let cleanupWeb: (() => void) | undefined;
+      void bootWeb().then((fn) => {
+        if (disposed) {
+          fn?.();
+        } else {
+          cleanupWeb = fn;
+        }
+      });
       return () => {
         disposed = true;
+        cleanupWeb?.();
         if (pollTimer) clearInterval(pollTimer);
         if (tickTimer) clearInterval(tickTimer);
       };

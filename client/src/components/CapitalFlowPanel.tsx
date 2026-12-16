@@ -14,7 +14,7 @@ interface CapitalFlowPanelProps {
   colorScheme: ColorScheme;
 }
 
-export const CapitalFlowPanel: React.FC<CapitalFlowPanelProps> = ({
+export const CapitalFlowPanel: React.FC<CapitalFlowPanelProps> = React.memo(({
   capitalFlow,
   cnOverview,
   colorScheme,
@@ -304,4 +304,4 @@ export const CapitalFlowPanel: React.FC<CapitalFlowPanelProps> = ({
       )}
     </section>
   );
-};
+});
