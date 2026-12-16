@@ -34,32 +34,57 @@ jobs:
       - name: Initialize Tauri iOS project
         run: npx tauri ios init --ci
 
-      - name: Disable Xcode code signing for unsigned IPA build
+      - name: Disable Xcode code signing in project.yml and project.pbxproj
         run: |
-          PBX=$(find src-tauri/gen/apple -name "project.pbxproj" | head -n 1)
-          python3 -c '
-          import pathlib, sys
-          p = pathlib.Path(sys.argv[1])
-          txt = p.read_text()
-          txt = txt.replace("CODE_SIGN_STYLE = Automatic;", "CODE_SIGN_STYLE = Manual;\n\t\t\t\tCODE_SIGNING_ALLOWED = NO;\n\t\t\t\tCODE_SIGNING_REQUIRED = NO;\n\t\t\t\tCODE_SIGN_IDENTITY = \"\";")
-          p.write_text(txt)
-          ' "$PBX"
+          python3 - << 'PY'
+          import pathlib
+
+          # 1. Patch project.yml if present
+          yml = pathlib.Path("src-tauri/gen/apple/project.yml")
+          if yml.exists():
+              txt = yml.read_text()
+              if "CODE_SIGNING_ALLOWED" not in txt:
+                  txt = txt.replace(
+                      "settings:\n  base:",
+                      'settings:\n  base:\n    CODE_SIGN_STYLE: Manual\n    CODE_SIGNING_ALLOWED: "NO"\n    CODE_SIGNING_REQUIRED: "NO"\n    CODE_SIGN_IDENTITY: ""',
+                      1,
+                  )
+                  yml.write_text(txt)
+
+          # 2. Patch every buildSettings block in project.pbxproj directly
+          for pbx in pathlib.Path("src-tauri/gen/apple").rglob("project.pbxproj"):
+              txt = pbx.read_text()
+              txt = txt.replace("CODE_SIGN_STYLE = Automatic;", "CODE_SIGN_STYLE = Manual;")
+              inject = (
+                  "buildSettings = {\n"
+                  "\t\t\t\tCODE_SIGN_STYLE = Manual;\n"
+                  "\t\t\t\tCODE_SIGNING_ALLOWED = NO;\n"
+                  "\t\t\t\tCODE_SIGNING_REQUIRED = NO;\n"
+                  '\t\t\t\tCODE_SIGN_IDENTITY = "";\n'
+                  '\t\t\t\t"CODE_SIGN_IDENTITY[sdk=iphoneos*]" = "";'
+              )
+              txt = txt.replace("buildSettings = {", inject)
+              pbx.write_text(txt)
+              print("Patched:", pbx)
+          PY
 
       - name: Build unsigned arm64 iOS app via Tauri CLI
         run: |
-          # Tauri CLI runs xcodebuild archive; archive succeeds without signing, exportArchive may fail without team ID (expected)
           npx tauri ios build --target aarch64 --ci || true
           APP_PATH=$(find src-tauri/gen/apple/build -name "*.app" -type d | head -n 1)
+          if [ -z "$APP_PATH" ]; then
+            APP_PATH=$(find ~/Library/Developer/Xcode/DerivedData -name "ZenTick.app" -type d | head -n 1)
+          fi
           if [ -z "$APP_PATH" ]; then
             echo "ERROR: No .app bundle was produced!"
             exit 1
           fi
+          echo "APP_PATH=$APP_PATH" >> "$GITHUB_ENV"
           echo "Built unsigned .app at: $APP_PATH"
 
       - name: Package unsigned .ipa for Sideloadly / AltStore
         run: |
           mkdir -p Payload release
-          APP_PATH=$(find src-tauri/gen/apple/build -name "*.app" -type d | head -n 1)
           cp -R "$APP_PATH" Payload/
           VER=$(node -p "require('./package.json').version")
           zip -qr "release/ZenTick-$VER-ios-unsigned.ipa" Payload
