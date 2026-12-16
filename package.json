@@ -11,6 +11,7 @@
   },
   "private": true,
   "scripts": {
+    "tauri": "tauri",
     "install:all": "npm install && npm --prefix client install && npm --prefix server install",
     "dev": "tauri dev",
     "dev:tauri": "tauri dev",
