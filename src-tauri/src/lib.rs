@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+use tauri::window::Color;
 use tauri::{
     AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, PhysicalPosition, State,
     WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent,
@@ -80,17 +81,19 @@ fn ensure_widget_window(app: &AppHandle) -> Option<WebviewWindow> {
     let win = WebviewWindowBuilder::new(
         app,
         "widget",
-        WebviewUrl::App("index.html?mode=widget".into()),
+        WebviewUrl::App("index.html".into()),
     )
     .title("ZenTick 灵动看盘")
     .inner_size(COLLAPSED_W, COLLAPSED_H)
     .position(start_x, start_y)
     .decorations(false)
     .transparent(true)
+    .background_color(Color(0, 0, 0, 0))
     .shadow(false)
     .always_on_top(true)
     .resizable(false)
     .skip_taskbar(true)
+    .initialization_script("window.__ZENTICK_MODE__ = 'widget';")
     .build()
     .ok()?;
 
@@ -132,6 +135,8 @@ fn ensure_main_window(app: &AppHandle, maximize: bool) -> Option<WebviewWindow> 
         .title("ZenTick — 港美A股实时看盘终端")
         .inner_size(1440.0, 900.0)
         .min_inner_size(1120.0, 700.0)
+        .background_color(Color(11, 14, 20, 255))
+        .initialization_script("window.__ZENTICK_MODE__ = 'full';")
         .center()
         .build()
         .ok()?;

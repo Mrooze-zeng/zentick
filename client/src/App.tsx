@@ -10,16 +10,52 @@ import { useMarketStream } from './hooks/useMarketStream';
 import { desktopBridge } from './services/desktopBridge';
 import { ColorScheme, SearchResult } from './types';
 
-function isWidgetQuery(): boolean {
+function isWidgetWindow(): boolean {
+  const injected = (window as unknown as { __ZENTICK_MODE__?: string }).__ZENTICK_MODE__;
+  if (injected === 'widget') return true;
+  if (injected === 'full') return false;
+  const tauriLabel = (
+    window as unknown as {
+      __TAURI__?: { window?: { getCurrentWindow?: () => { label?: string } } };
+    }
+  ).__TAURI__?.window?.getCurrentWindow?.()?.label;
+  if (tauriLabel === 'widget') return true;
   const params = new URLSearchParams(window.location.search);
   return params.get('mode') === 'widget';
+}
+
+class AppErrorBoundary extends React.Component<
+  { children: React.ReactNode },
+  { error: Error | null }
+> {
+  state: { error: Error | null } = { error: null };
+
+  static getDerivedStateFromError(error: Error) {
+    return { error };
+  }
+
+  render() {
+    if (this.state.error) {
+      return (
+        <div className="h-screen w-screen bg-[#0b0e14] text-rose-300 p-4 text-xs overflow-auto">
+          <div className="font-bold mb-1">ZenTick 界面加载异常</div>
+          <pre className="whitespace-pre-wrap text-slate-300">{this.state.error.message}</pre>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
 }
 
 export const App: React.FC = () => {
   const [webWidgetPreview, setWebWidgetPreview] = useState(false);
 
-  if (isWidgetQuery()) {
-    return <DesktopWidget />;
+  if (isWidgetWindow()) {
+    return (
+      <AppErrorBoundary>
+        <DesktopWidget />
+      </AppErrorBoundary>
+    );
   }
 
   if (webWidgetPreview) {
