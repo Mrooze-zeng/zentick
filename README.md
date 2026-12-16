@@ -4,25 +4,33 @@
   <p><strong>极简灵动的港股 · 美股 · A 股实时看盘终端 & 桌面悬浮胶囊</strong></p>
 
   <p>
+    <a href="https://github.com/Mrooze-zeng/zentick/actions/workflows/ci.yml">
+      <img src="https://img.shields.io/github/actions/workflow/status/Mrooze-zeng/zentick/ci.yml?branch=main&style=flat-square&label=CI" alt="CI" />
+    </a>
+    <a href="https://github.com/Mrooze-zeng/zentick/releases/latest">
+      <img src="https://img.shields.io/github/v/release/Mrooze-zeng/zentick?style=flat-square&color=38bdf8" alt="Latest Release" />
+    </a>
     <img src="https://img.shields.io/badge/Tauri-v2-FFC131?style=flat-square&logo=tauri&logoColor=black" alt="Tauri v2" />
     <img src="https://img.shields.io/badge/Rust-Native-000000?style=flat-square&logo=rust&logoColor=white" alt="Rust" />
     <img src="https://img.shields.io/badge/React-19-61DAFB?style=flat-square&logo=react&logoColor=black" alt="React" />
     <img src="https://img.shields.io/badge/TypeScript-5.8-3178C6?style=flat-square&logo=typescript&logoColor=white" alt="TypeScript" />
-    <img src="https://img.shields.io/badge/TradingView-Lightweight_Charts-131722?style=flat-square" alt="Lightweight Charts" />
+    <img src="https://img.shields.io/badge/License-MIT-34d399?style=flat-square" alt="MIT License" />
   </p>
 </div>
 
 ---
 
-**ZenTick** 是一款专为多市场盯盘打造的轻量级桌面看盘软件。平时以**纯圆弧透明悬浮胶囊**置顶停留在桌面角落，静默滚动播报你的优先自选股实时价格；鼠标停留即可弹性展开，一屏掌握 **中国 A 股大盘涨跌分布柱状图、港美股实时分时/K线、买卖盘口、逐笔成交与主力资金流向**，鼠标移开自动平滑收起。
+**ZenTick** 是一款基于 **Tauri v2 + Rust + React** 构建的超轻量级多市场桌面看盘软件（单文件便携版仅约 **8–12 MB**，无需 Node.js 运行时，秒开低内存）。
+
+平时以**纯圆弧透明悬浮胶囊**置顶停留在桌面角落，静默滚动播报你的优先自选股实时价格；鼠标停留即可平滑弹性展开，一屏掌握 **中国 A 股大盘涨跌分布柱状图、港美股实时分时/K线、买卖盘口、逐笔成交与主力资金流向**，鼠标移开自动平滑收起。
 
 ## 核心特性
 
 ### 1. 桌面灵动悬浮胶囊（Floating Capsule）
-- **真·全局置顶**：Windows 原生 `HWND_TOPMOST` 层级，不会被浏览器、IDE、聊天软件等应用遮挡。
-- **实时价格滚动条**：收起状态隐藏应用名，纯圆弧透明胶囊每 3 秒平滑滚动播报自选股（或已置顶优先股）的实时价格与涨跌幅。
-- **类灵动岛平滑动画**：鼠标停留 `200ms` 沿所在屏幕角落弹性展开（快速划过不误触），移开自动平滑回缩；支持一键 **锁定展开** 与自由拖拽定位。
-- **系统托盘后台常驻**：点击完整终端关闭 `×` 不会杀死进程，而是自动退到后台并呼出桌面胶囊；左键单击托盘图标最大化打开完整终端并隐藏胶囊，右键菜单可彻底退出。
+- **真·全局置顶**：Windows 原生 `HWND_TOPMOST` 层级，不会被浏览器、IDE、微信等应用遮挡。
+- **实时价格滚动条**：收起态隐藏应用名，纯圆弧透明胶囊每 3 秒平滑滚动播报自选股（或已置顶优先股）的实时价格与涨跌幅。
+- **类灵动岛平滑动画**：Rust 主进程 60ms 全局鼠标追踪，鼠标停留 `200ms` 沿所在屏幕角落弹性展开（快速划过不误触），移开自动平滑回缩；支持一键 **锁定展开** 与自由拖拽定位。
+- **系统托盘后台常驻**：点击完整看盘窗口关闭 `×` 不会退出程序，而是自动退到后台并呼出桌面胶囊；左键单击托盘图标最大化打开完整终端并隐藏胶囊，右键菜单可彻底退出。
 
 ### 2. 港股 · 美股 · A 股全市场实时行情
 - **中国 A 股大盘总览**：实时展示 **上证指数、深证成指、创业板指** 及 **A 股 9 档涨跌分布柱状图**（`跌停` → `涨停`）、涨/平/跌家数与沪深两市总成交额。
@@ -35,50 +43,46 @@
 - **主力资金流向**：超大单 / 大单 / 中单 / 小单流入流出对比条 + 日内主力与散户净流入趋势曲线。
 - **涨跌配色一键切换**：支持 **红涨绿跌**（A 股/港股习惯）与 **绿涨红跌**（美股习惯）随时切换。
 
-### 4. 混合行情引擎（零门槛开箱即用 + 预留专业券商接口）
-- 优先拉取免费公开实时源（东方财富 / Yahoo Finance），在休市、无 Level-2 授权或离线时自动切换至高仿真推演引擎兜底。
-- 后端在 [`server/src/providers/MarketProvider.ts`](server/src/providers/MarketProvider.ts) 预留标准 `IMarketProvider` 接口，可随时扩展接入 **富途 OpenD**、**长桥 OpenAPI**、**Polygon.io** 等专业数据源。
+### 4. 纯 Rust 原生混合行情引擎
+- 行情抓取、有效交易时段过滤、A 股涨跌分布与高仿真推演全部内置于 Rust（`src-tauri`），通过 Tauri Event 直接推送给前端，**不占本地端口、零后台子进程**。
+- 优先并发拉取免费公开实时源（东方财富 / Yahoo Finance），在休市、无 Level-2 授权或离线时自动切换至高仿真推演引擎兜底。
 
 ---
 
 ## 快速开始
 
 ### 方式一：直接下载 Windows 可执行文件（推荐）
-前往本仓库的 **[Releases](../../releases)** 页面下载：
-- `ZenTick-Portable-x.x.x-win-x64.exe`：绿色单文件版，双击即用（无需安装）
+前往 **[Releases](https://github.com/Mrooze-zeng/zentick/releases/latest)** 下载：
+- `ZenTick-Portable-x.x.x-win-x64.exe`：单文件绿色免安装版，双击即用
 - `ZenTick-Setup-x.x.x-win-x64.exe`：标准 Windows 安装程序
 
-### 方式二：本地源码运行
+### 方式二：本地源码开发与打包
+
+前置依赖：Node.js 20+、Rust 工具链（Windows 本机编译另需 Visual Studio C++ Build Tools）。
 
 ```bash
-# 1. 安装依赖（需已安装 Rust 工具链与 Node.js）
+# 1. 安装依赖
 npm install && npm --prefix client install
 
-# 2. 启动 Tauri v2 桌面端（默认以置顶悬浮胶囊启动，纯 Rust 内置行情引擎，无需 Node 后端）
+# 2. 启动 Tauri v2 桌面端（默认以置顶悬浮胶囊启动）
 npm run dev
 
-# 3. 本地打包超轻量 Windows EXE（~6-10 MB）
+# 3. 本地打包超轻量 Windows EXE
 npm run build:tauri
 
-# 或仅启动 Web 浏览器模式（访问 http://127.0.0.1:5173）
-npm run dev:web
+# （可选）仅启动 Web 浏览器模式（访问 http://127.0.0.1:5173）
+npm --prefix server install && npm run dev:web
 ```
 
 ---
 
-## 打包与云端发布
+## 云端自动打包与发布
 
-项目内置了 GitHub Actions 工作流（[`.github/workflows/release.yml`](.github/workflows/release.yml)），推送版本标签即可自动在云端打包 Windows `.exe` 并发布到 GitHub Releases：
-
-```bash
-git tag v1.0.0
-git push origin v1.0.0
-```
-
-如需本地打包 Windows 版本：
+项目内置 GitHub Actions 工作流（[`.github/workflows/release.yml`](.github/workflows/release.yml)），推送版本标签即可自动在云端 Windows 环境构建 Tauri v2 便携版与安装包并发布到 GitHub Releases：
 
 ```bash
-npm run dist:win
+git tag v2.0.1
+git push origin v2.0.1
 ```
 
 ---
@@ -88,24 +92,26 @@ npm run dist:win
 ```text
 zentick/
 ├── assets/
-│   ├── icon.png                 # 512x512 应用图标（窗口 / 系统托盘 / Windows EXE）
+│   ├── icon.png                 # 512x512 应用图标
 │   └── logo.svg                 # 矢量 Logo
-├── electron/
-│   ├── main.cjs                 # Electron 主进程（置顶悬浮窗、系统托盘、自动拉起后端）
-│   └── preload.cjs              # 安全 IPC 预加载桥接
-├── server/                      # Node.js + TypeScript 行情与 WebSocket 服务
+├── src-tauri/                   # Tauri v2 + Rust 原生桌面端与行情引擎
+│   ├── Cargo.toml
+│   ├── tauri.conf.json          # 窗口、托盘与 Windows 打包配置
+│   ├── capabilities/            # Tauri v2 安全权限配置
+│   ├── icons/                   # icon.ico / icon.png
 │   └── src/
-│       ├── index.ts             # Express REST API + WebSocket 推送服务
-│       ├── data/                # 默认港/美/A股标的与指数配置
-│       ├── utils/               # 各市场有效交易时段计算与过滤
-│       └── providers/           # EastMoney / Yahoo / Simulator / HybridMarketService
+│       ├── lib.rs               # 置顶悬浮胶囊、60ms 鼠标追踪、系统托盘、IPC 命令
+│       ├── market_service.rs    # 混合行情调度、优先股持久化与事件广播
+│       ├── providers.rs         # 东方财富 / Yahoo Finance 并发抓取
+│       ├── trading_session.rs   # A/港/美有效交易时段计算与过滤
+│       └── simulator.rs         # 盘口 / 逐笔 / 资金流 / K 线仿真兜底引擎
 ├── client/                      # React 19 + Vite + Tailwind CSS + Lightweight Charts
 │   └── src/
-│       ├── hooks/               # WebSocket 实时行情流与断线重连
+│       ├── services/            # desktopBridge（统一适配 Tauri v2 / Web）
+│       ├── hooks/               # useMarketStream（Tauri Event / WebSocket 双模）
 │       └── components/          # DesktopWidget / ChartPanel / ChinaOverviewChart / OrderBook / CapitalFlow
-├── scripts/                     # WSL 下调用 Windows 原生 Electron 的辅助脚本
-├── render.yaml                  # 可选：Render 一键部署后端配置
-└── .github/workflows/           # GitHub Actions 自动打包 Windows Release
+├── server/                      # （可选）独立 Web 模式使用的 Node.js 行情服务
+└── .github/workflows/           # CI 类型检查 + Tauri v2 Windows 自动发布
 ```
 
 ## 免责声明
