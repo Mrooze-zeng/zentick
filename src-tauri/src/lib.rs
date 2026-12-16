@@ -646,21 +646,24 @@ pub fn run() {
                 }
                 let _tray = tray_builder.build(app)?;
 
-                // Global 60ms cursor hover polling for smooth capsule expand/collapse
+                // Global cursor hover polling for smooth capsule expand/collapse
+                // Uses adaptive sleep: 60ms when capsule is visible, 400ms when hidden to save CPU
                 let handle_hover = app.handle().clone();
                 tauri::async_runtime::spawn(async move {
                     let mut inside_since: Option<Instant> = None;
                     let mut outside_since: Option<Instant> = None;
                     loop {
-                        tokio::time::sleep(Duration::from_millis(60)).await;
                         let Some(win) = handle_hover.get_webview_window("widget") else {
+                            tokio::time::sleep(Duration::from_millis(400)).await;
                             continue;
                         };
                         if !win.is_visible().unwrap_or(false) {
                             inside_since = None;
                             outside_since = None;
+                            tokio::time::sleep(Duration::from_millis(400)).await;
                             continue;
                         }
+                        tokio::time::sleep(Duration::from_millis(60)).await;
 
                         let (expanded, locked, collapsing, last_resize) = {
                             let st = handle_hover.state::<AppState>();
@@ -732,10 +735,27 @@ pub fn run() {
             });
 
             // Shared Background Task 2 (Desktop + Mobile): Push live ticks / order book / capital flow every 1.2s
+            // Automatically throttles when all desktop windows are hidden in tray to minimize idle CPU
             let handle_tick = app.handle().clone();
             let market_tick = market.clone();
             tauri::async_runtime::spawn(async move {
                 loop {
+                    #[cfg(desktop)]
+                    {
+                        let widget_vis = handle_tick
+                            .get_webview_window("widget")
+                            .and_then(|w| w.is_visible().ok())
+                            .unwrap_or(false);
+                        let main_vis = handle_tick
+                            .get_webview_window("main")
+                            .and_then(|w| w.is_visible().ok())
+                            .unwrap_or(false);
+                        if !widget_vis && !main_vis {
+                            tokio::time::sleep(Duration::from_secs(3)).await;
+                            continue;
+                        }
+                    }
+
                     tokio::time::sleep(Duration::from_millis(1200)).await;
                     let (quotes, detail, sim_ov) = market_tick.tick_step().await;
                     if !quotes.is_empty() {

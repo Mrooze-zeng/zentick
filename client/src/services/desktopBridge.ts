@@ -35,6 +35,7 @@ interface TauriGlobal {
   };
   window?: {
     getCurrentWindow: () => {
+      label?: string;
       startDragging: () => Promise<void>;
     };
   };
@@ -46,10 +47,6 @@ function getTauri(): TauriGlobal | undefined {
 
 export function isTauriApp(): boolean {
   return Boolean(getTauri()?.core?.invoke);
-}
-
-export function isDesktopApp(): boolean {
-  return isTauriApp() || Boolean(window.electronAPI?.isElectron);
 }
 
 export async function tauriInvoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
@@ -70,63 +67,47 @@ export async function tauriListen<T>(
 }
 
 export const desktopBridge = {
-  isDesktop: () => isDesktopApp(),
+  isDesktop: () => isTauriApp(),
   isTauri: () => isTauriApp(),
 
   async openWidgetMode(): Promise<boolean> {
-    if (isTauriApp()) return tauriInvoke<boolean>('open_widget_mode');
-    if (window.electronAPI?.openWidgetMode) return window.electronAPI.openWidgetMode();
-    return false;
+    if (!isTauriApp()) return false;
+    return tauriInvoke<boolean>('open_widget_mode');
   },
 
   async openFullMode(): Promise<boolean> {
-    if (isTauriApp()) return tauriInvoke<boolean>('open_full_mode');
-    if (window.electronAPI?.openFullMode) return window.electronAPI.openFullMode();
-    return false;
+    if (!isTauriApp()) return false;
+    return tauriInvoke<boolean>('open_full_mode');
   },
 
   async hideToTray(): Promise<boolean> {
-    if (isTauriApp()) return tauriInvoke<boolean>('hide_to_tray');
-    if (window.electronAPI?.hideToTray) return window.electronAPI.hideToTray();
-    return false;
+    if (!isTauriApp()) return false;
+    return tauriInvoke<boolean>('hide_to_tray');
   },
 
   async toggleAlwaysOnTop(): Promise<boolean> {
-    if (isTauriApp()) return tauriInvoke<boolean>('toggle_always_on_top');
-    if (window.electronAPI?.toggleAlwaysOnTop) return window.electronAPI.toggleAlwaysOnTop();
-    return false;
+    if (!isTauriApp()) return false;
+    return tauriInvoke<boolean>('toggle_always_on_top');
   },
 
   async getAlwaysOnTop(): Promise<boolean> {
-    if (isTauriApp()) return tauriInvoke<boolean>('get_always_on_top');
-    if (window.electronAPI?.getAlwaysOnTop) return window.electronAPI.getAlwaysOnTop();
-    return false;
+    if (!isTauriApp()) return false;
+    return tauriInvoke<boolean>('get_always_on_top');
   },
 
   async setWidgetExpanded(expanded: boolean): Promise<boolean> {
-    if (isTauriApp()) return tauriInvoke<boolean>('set_widget_expanded', { expanded });
-    if (window.electronAPI?.setWidgetExpanded) return window.electronAPI.setWidgetExpanded(expanded);
-    return expanded;
+    if (!isTauriApp()) return expanded;
+    return tauriInvoke<boolean>('set_widget_expanded', { expanded });
   },
 
   async setWidgetLocked(locked: boolean): Promise<boolean> {
-    if (isTauriApp()) return tauriInvoke<boolean>('set_widget_locked', { locked });
-    if (window.electronAPI?.setWidgetLocked) return window.electronAPI.setWidgetLocked(locked);
-    return locked;
-  },
-
-  startDragging(): void {
-    const win = getTauri()?.window?.getCurrentWindow?.();
-    if (win?.startDragging) {
-      win.startDragging().catch(() => {});
-    }
+    if (!isTauriApp()) return locked;
+    return tauriInvoke<boolean>('set_widget_locked', { locked });
   },
 
   async checkUpdate(): Promise<UpdateInfo | null> {
-    if (isTauriApp()) {
-      return tauriInvoke<UpdateInfo>('check_update');
-    }
-    return null;
+    if (!isTauriApp()) return null;
+    return tauriInvoke<UpdateInfo>('check_update');
   },
 
   async performUpdate(info: UpdateInfo): Promise<string> {
@@ -140,6 +121,13 @@ export const desktopBridge = {
     const target = info.downloadUrl || info.htmlUrl;
     window.open(target, '_blank', 'noopener,noreferrer');
     return target;
+  },
+
+  startDragging(): void {
+    const win = getTauri()?.window?.getCurrentWindow?.();
+    if (win?.startDragging) {
+      win.startDragging().catch(() => {});
+    }
   },
 
   onUpdateAvailable(cb: (info: UpdateInfo) => void): () => void {
@@ -171,27 +159,16 @@ export const desktopBridge = {
   },
 
   onWidgetExpandedChanged(cb: (state: WidgetAnimState) => void): () => void {
-    if (isTauriApp()) {
-      let unlisten: (() => void) | null = null;
-      let disposed = false;
-      tauriListen<WidgetAnimState>('widget://expanded-changed', cb).then((fn) => {
-        if (disposed) fn();
-        else unlisten = fn;
-      });
-      return () => {
-        disposed = true;
-        unlisten?.();
-      };
-    }
-    if (window.electronAPI?.onWidgetExpandedChanged) {
-      return window.electronAPI.onWidgetExpandedChanged((state) => {
-        if (typeof state === 'boolean') {
-          cb({ expanded: state, phase: state ? 'expanded' : 'collapsed', origin: 'top right' });
-        } else {
-          cb(state);
-        }
-      });
-    }
-    return () => {};
+    if (!isTauriApp()) return () => {};
+    let unlisten: (() => void) | null = null;
+    let disposed = false;
+    tauriListen<WidgetAnimState>('widget://expanded-changed', cb).then((fn) => {
+      if (disposed) fn();
+      else unlisten = fn;
+    });
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
   },
 };

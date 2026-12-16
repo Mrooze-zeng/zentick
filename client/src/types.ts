@@ -147,25 +147,3 @@ export interface MarketStatus {
   serverTime: number;
   dataMode: 'live' | 'hybrid' | 'simulated';
 }
-
-declare global {
-  interface Window {
-    electronAPI?: {
-      isElectron: boolean;
-      toggleAlwaysOnTop: () => Promise<boolean>;
-      getAlwaysOnTop: () => Promise<boolean>;
-      openWidgetMode: () => Promise<boolean>;
-      openFullMode: () => Promise<boolean>;
-      hideToTray: () => Promise<boolean>;
-      setWidgetExpanded: (expanded: boolean) => Promise<boolean>;
-      setWidgetLocked: (locked: boolean) => Promise<boolean>;
-      onWidgetExpandedChanged: (
-        cb: (state: {
-          expanded: boolean;
-          phase: 'expanded' | 'collapsing' | 'collapsed';
-          origin: string;
-        }) => void
-      ) => () => void;
-    };
-  }
-}

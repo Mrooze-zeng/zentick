@@ -81,10 +81,7 @@ npm install && npm --prefix client install
 npm run dev
 
 # 3. 本地打包超轻量 Windows EXE
-npm run build:tauri
-
-# （可选）仅启动 Web 浏览器模式（访问 http://127.0.0.1:5173）
-npm --prefix server install && npm run dev:web
+npm run build
 ```
 
 ---
@@ -131,11 +128,10 @@ zentick/
 │       └── simulator.rs         # 盘口 / 逐笔 / 资金流 / K 线仿真兜底引擎
 ├── client/                      # React 19 + Vite + Tailwind CSS + Lightweight Charts
 │   └── src/
-│       ├── services/            # desktopBridge（统一适配 Tauri v2 / Web）
-│       ├── hooks/               # useMarketStream（Tauri Event / WebSocket 双模）
-│       └── components/          # DesktopWidget / ChartPanel / ChinaOverviewChart / OrderBook / CapitalFlow
-├── server/                      # （可选）独立 Web 模式使用的 Node.js 行情服务
-└── .github/workflows/           # CI 类型检查 + Tauri v2 Windows 自动发布
+│       ├── services/            # desktopBridge（Tauri v2 IPC 与事件桥接）
+│       ├── hooks/               # useMarketStream / useAppUpdater
+│       └── components/          # DesktopWidget / FullTerminal / MobileTerminal / ChartPanel / ChinaOverviewChart / OrderBook / CapitalFlow
+└── .github/workflows/           # CI 类型检查 + Windows/Android/iOS 自动打包发布
 ```
 
 ## 免责声明

@@ -1,14 +1,9 @@
 node_modules/
-server/node_modules/
 client/node_modules/
-server/dist/
 client/dist/
 src-tauri/target/
-src-tauri/gen/android/
-src-tauri/gen/apple/
+src-tauri/gen/
 release/
-.electron-win/
 .user-prefs.json
-server/.user-prefs.json
 *.tsbuildinfo
 *.log

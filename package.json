@@ -12,19 +12,13 @@
   "private": true,
   "scripts": {
     "tauri": "tauri",
-    "install:all": "npm install && npm --prefix client install && npm --prefix server install",
+    "install:all": "npm install && npm --prefix client install",
     "dev": "tauri dev",
-    "dev:tauri": "tauri dev",
-    "build:tauri": "tauri build",
-    "dev:server": "npm --prefix server run dev",
     "dev:client": "npm --prefix client run dev",
-    "dev:web": "concurrently -n SERVER,CLIENT -c cyan,green \"npm run dev:server\" \"npm run dev:client\"",
-    "build:server": "npm --prefix server run build",
     "build:client": "npm --prefix client run build",
-    "build": "npm run build:client && tauri build"
+    "build": "tauri build"
   },
   "devDependencies": {
-    "@tauri-apps/cli": "^2.4.0",
-    "concurrently": "^9.1.2"
+    "@tauri-apps/cli": "^2.4.0"
   }
 }
