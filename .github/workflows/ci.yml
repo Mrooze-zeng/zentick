@@ -7,8 +7,8 @@ on:
     branches: [main]
 
 jobs:
-  build:
-    runs-on: ubuntu-latest
+  client-and-rust-check:
+    runs-on: windows-latest
 
     steps:
       - name: Checkout repository
@@ -19,13 +19,19 @@ jobs:
         with:
           node-version: 22
 
-      - name: Install server & client dependencies
+      - name: Setup Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Rust cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Install & build React client
         run: |
-          npm --prefix server install
           npm --prefix client install
+          npm run build:client
 
-      - name: Build server (TypeScript)
-        run: npm run build:server
-
-      - name: Type-check & build client (Vite)
-        run: npm run build:client
+      - name: Rust cargo check (Tauri v2 backend)
+        working-directory: src-tauri
+        run: cargo check

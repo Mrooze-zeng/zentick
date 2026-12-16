@@ -7,6 +7,7 @@ import { StockHeader } from './components/StockHeader';
 import { TopBar } from './components/TopBar';
 import { WatchlistPanel } from './components/WatchlistPanel';
 import { useMarketStream } from './hooks/useMarketStream';
+import { desktopBridge } from './services/desktopBridge';
 import { ColorScheme, SearchResult } from './types';
 
 function isWidgetQuery(): boolean {
@@ -62,7 +63,7 @@ const FullTerminal: React.FC<{ onOpenWebWidgetPreview: () => void }> = ({
     removeStock,
     togglePin,
     searchStocks,
-    getApiUrl,
+    fetchKlines,
   } = useMarketStream(selectedSymbol);
 
   useEffect(() => {
@@ -94,8 +95,8 @@ const FullTerminal: React.FC<{ onOpenWebWidgetPreview: () => void }> = ({
   };
 
   const handleOpenWidgetMode = () => {
-    if (window.electronAPI?.openWidgetMode) {
-      window.electronAPI.openWidgetMode().catch(() => {});
+    if (desktopBridge.isDesktop()) {
+      desktopBridge.openWidgetMode().catch(() => {});
     } else {
       onOpenWebWidgetPreview();
     }
@@ -134,7 +135,7 @@ const FullTerminal: React.FC<{ onOpenWebWidgetPreview: () => void }> = ({
             symbol={selectedSymbol}
             quote={selectedQuote}
             colorScheme={colorScheme}
-            getApiUrl={getApiUrl}
+            fetchKlines={fetchKlines}
           />
           <CapitalFlowPanel
             capitalFlow={capitalFlow}

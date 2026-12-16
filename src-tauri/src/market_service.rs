@@ -1,0 +1,502 @@
+use std::collections::{HashMap, HashSet};
+use std::fs;
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use chrono::Utc;
+use serde::{Deserialize, Serialize};
+use tokio::sync::RwLock;
+
+use crate::default_stocks::{default_indices, default_stocks, extra_searchable_stocks};
+use crate::models::{
+    CapitalFlow, ChinaMarketOverview, DetailUpdateEvent, KlineResponse, MarketStatus, MarketType,
+    Quote, SearchResult, SnapshotPayload, StockDetailPayload, StockMeta,
+};
+use crate::providers::{build_china_overview, PublicProviders};
+use crate::simulator::SimulatorEngine;
+use crate::trading_session::compute_market_status;
+
+#[derive(Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct UserPrefs {
+    pinned_symbols: Vec<String>,
+    watchlist_symbols: Option<Vec<String>>,
+}
+
+struct MarketInner {
+    catalog: HashMap<String, StockMeta>,
+    indices_order: Vec<String>,
+    watchlist_symbols: Vec<String>,
+    pinned_symbols: Vec<String>,
+    active_symbol: String,
+    live_quotes: HashMap<String, Quote>,
+    live_capital_flows: HashMap<String, CapitalFlow>,
+    cn_overview: Option<ChinaMarketOverview>,
+    live_success_count: u64,
+    simulator: SimulatorEngine,
+    prefs_path: PathBuf,
+}
+
+impl MarketInner {
+    fn save_prefs(&self) {
+        if let Some(parent) = self.prefs_path.parent() {
+            let _ = fs::create_dir_all(parent);
+        }
+        let prefs = UserPrefs {
+            pinned_symbols: self.pinned_symbols.clone(),
+            watchlist_symbols: Some(self.watchlist_symbols.clone()),
+        };
+        if let Ok(text) = serde_json::to_string_pretty(&prefs) {
+            let _ = fs::write(&self.prefs_path, text);
+        }
+    }
+
+    fn load_prefs(&mut self) {
+        let Ok(text) = fs::read_to_string(&self.prefs_path) else {
+            return;
+        };
+        let Ok(prefs) = serde_json::from_str::<UserPrefs>(&text) else {
+            return;
+        };
+        if let Some(wl) = prefs.watchlist_symbols {
+            let valid: Vec<String> = wl.into_iter().filter(|s| self.catalog.contains_key(s)).collect();
+            if !valid.is_empty() {
+                self.watchlist_symbols = valid;
+            }
+        }
+        self.pinned_symbols = prefs
+            .pinned_symbols
+            .into_iter()
+            .filter(|s| self.watchlist_symbols.contains(s))
+            .collect();
+        if let Some(first_pin) = self.pinned_symbols.first() {
+            self.active_symbol = first_pin.clone();
+        }
+    }
+
+    fn get_indices(&mut self) -> Vec<Quote> {
+        let order = self.indices_order.clone();
+        let mut out = Vec::with_capacity(order.len());
+        for sym in order {
+            if let Some(meta) = self.catalog.get(&sym).cloned() {
+                let anchor = self.live_quotes.get(&sym).cloned();
+                let q = self.simulator.ensure_stock(&meta, anchor.as_ref()).quote.clone();
+                out.push(q);
+            }
+        }
+        out
+    }
+
+    fn get_watchlist(&mut self) -> Vec<Quote> {
+        let pinned_set: HashSet<String> = self.pinned_symbols.iter().cloned().collect();
+        let mut ordered = Vec::with_capacity(self.watchlist_symbols.len());
+        for s in &self.pinned_symbols {
+            if self.watchlist_symbols.contains(s) {
+                ordered.push(s.clone());
+            }
+        }
+        for s in &self.watchlist_symbols {
+            if !pinned_set.contains(s) {
+                ordered.push(s.clone());
+            }
+        }
+        let mut out = Vec::with_capacity(ordered.len());
+        for sym in ordered {
+            if let Some(meta) = self.catalog.get(&sym).cloned() {
+                let anchor = self.live_quotes.get(&sym).cloned();
+                let mut q = self.simulator.ensure_stock(&meta, anchor.as_ref()).quote.clone();
+                q.pinned = Some(pinned_set.contains(&sym));
+                out.push(q);
+            }
+        }
+        out
+    }
+
+    fn build_sim_cn_overview(&mut self) -> ChinaMarketOverview {
+        let sh_pct = self
+            .catalog
+            .get("000001.SH")
+            .cloned()
+            .map(|m| {
+                let a = self.live_quotes.get("000001.SH").cloned();
+                self.simulator.ensure_stock(&m, a.as_ref()).quote.change_pct
+            })
+            .unwrap_or(0.0);
+        let sz_pct = self
+            .catalog
+            .get("399001.SZ")
+            .cloned()
+            .map(|m| {
+                let a = self.live_quotes.get("399001.SZ").cloned();
+                self.simulator.ensure_stock(&m, a.as_ref()).quote.change_pct
+            })
+            .unwrap_or(0.0);
+        let avg_pct = (sh_pct + sz_pct) / 2.0;
+        let total_stocks: u32 = 5120;
+        let flat: u32 = 165;
+        let up_ratio = (0.5 + avg_pct * 0.16).clamp(0.18, 0.84);
+        let up = ((total_stocks - flat) as f64 * up_ratio).round() as u32;
+        let down = total_stocks.saturating_sub(flat + up);
+        build_china_overview(up, flat, down, 1.32e12, avg_pct, "simulated")
+    }
+
+    fn get_cn_overview(&mut self) -> ChinaMarketOverview {
+        if let Some(ov) = &self.cn_overview {
+            return ov.clone();
+        }
+        let ov = self.build_sim_cn_overview();
+        self.cn_overview = Some(ov.clone());
+        ov
+    }
+
+    fn get_status(&self) -> MarketStatus {
+        let mode = if self.live_success_count > 0 { "hybrid" } else { "simulated" };
+        compute_market_status(mode)
+    }
+
+    fn tracked_metas(&self) -> Vec<StockMeta> {
+        let mut seen = HashSet::new();
+        let mut out = Vec::new();
+        for sym in self
+            .indices_order
+            .iter()
+            .chain(self.watchlist_symbols.iter())
+            .chain(std::iter::once(&self.active_symbol))
+        {
+            if seen.insert(sym.clone()) {
+                if let Some(m) = self.catalog.get(sym) {
+                    out.push(m.clone());
+                }
+            }
+        }
+        out
+    }
+}
+
+pub struct MarketService {
+    inner: Arc<RwLock<MarketInner>>,
+    providers: Arc<PublicProviders>,
+}
+
+impl MarketService {
+    pub fn new(prefs_path: PathBuf) -> Self {
+        let mut catalog = HashMap::new();
+        let mut indices_order = Vec::new();
+        let mut watchlist_symbols = Vec::new();
+
+        for idx in default_indices() {
+            indices_order.push(idx.symbol.clone());
+            catalog.insert(idx.symbol.clone(), idx);
+        }
+        for s in default_stocks() {
+            watchlist_symbols.push(s.symbol.clone());
+            catalog.insert(s.symbol.clone(), s);
+        }
+        for ex in extra_searchable_stocks() {
+            catalog.insert(ex.symbol.clone(), ex);
+        }
+
+        let mut inner = MarketInner {
+            catalog,
+            indices_order,
+            watchlist_symbols,
+            pinned_symbols: Vec::new(),
+            active_symbol: "00700.HK".into(),
+            live_quotes: HashMap::new(),
+            live_capital_flows: HashMap::new(),
+            cn_overview: None,
+            live_success_count: 0,
+            simulator: SimulatorEngine::new(),
+            prefs_path,
+        };
+        inner.load_prefs();
+
+        let all_metas: Vec<StockMeta> = inner.catalog.values().cloned().collect();
+        for m in &all_metas {
+            inner.simulator.ensure_stock(m, None);
+        }
+
+        Self {
+            inner: Arc::new(RwLock::new(inner)),
+            providers: Arc::new(PublicProviders::new()),
+        }
+    }
+
+    pub async fn get_snapshot(&self) -> SnapshotPayload {
+        let mut g = self.inner.write().await;
+        let indices = g.get_indices();
+        let watchlist = g.get_watchlist();
+        let cn_overview = g.get_cn_overview();
+        let status = g.get_status();
+        SnapshotPayload {
+            indices,
+            watchlist,
+            cn_overview,
+            status,
+        }
+    }
+
+    pub async fn set_active_symbol(&self, symbol: String) {
+        let meta = {
+            let mut g = self.inner.write().await;
+            g.active_symbol = symbol.clone();
+            g.catalog.get(&symbol).cloned()
+        };
+        if let Some(m) = meta {
+            if !m.is_index {
+                if let Some(cf) = self.providers.fetch_capital_flow(&m).await {
+                    let mut g = self.inner.write().await;
+                    g.live_capital_flows.insert(m.symbol.clone(), cf);
+                }
+            }
+        }
+    }
+
+    pub async fn get_stock_detail(&self, symbol: &str) -> Option<StockDetailPayload> {
+        let meta = {
+            let g = self.inner.read().await;
+            g.catalog.get(symbol).cloned()
+        }?;
+
+        let maybe_cf = {
+            let g = self.inner.read().await;
+            g.live_capital_flows.get(symbol).cloned()
+        };
+        let live_cf = if maybe_cf.is_some() || meta.is_index {
+            maybe_cf
+        } else {
+            let fetched = self.providers.fetch_capital_flow(&meta).await;
+            if let Some(cf) = &fetched {
+                let mut g = self.inner.write().await;
+                g.live_capital_flows.insert(symbol.to_string(), cf.clone());
+            }
+            fetched
+        };
+
+        let mut g = self.inner.write().await;
+        let anchor = g.live_quotes.get(symbol).cloned();
+        let st = g.simulator.ensure_stock(&meta, anchor.as_ref());
+        Some(StockDetailPayload {
+            quote: st.quote.clone(),
+            order_book: st.order_book.clone(),
+            ticks: st.ticks.clone(),
+            capital_flow: live_cf.unwrap_or_else(|| st.capital_flow.clone()),
+        })
+    }
+
+    pub async fn get_klines(&self, symbol: &str, interval: &str) -> KlineResponse {
+        let meta = {
+            let g = self.inner.read().await;
+            g.catalog.get(symbol).cloned()
+        };
+        let Some(m) = meta else {
+            return KlineResponse {
+                symbol: symbol.into(),
+                interval: interval.into(),
+                bars: vec![],
+                source: "simulated".into(),
+            };
+        };
+
+        if let Some((bars, source)) = self.providers.fetch_klines(&m, interval).await {
+            return KlineResponse {
+                symbol: symbol.into(),
+                interval: interval.into(),
+                bars,
+                source,
+            };
+        }
+
+        let mut g = self.inner.write().await;
+        let anchor_p = g.live_quotes.get(symbol).map(|q| q.price);
+        let bars = g.simulator.generate_klines(&m, interval, anchor_p);
+        KlineResponse {
+            symbol: symbol.into(),
+            interval: interval.into(),
+            bars,
+            source: "simulated".into(),
+        }
+    }
+
+    pub async fn search_stocks(&self, query: &str) -> Vec<SearchResult> {
+        let q = query.trim().to_lowercase();
+        if q.is_empty() {
+            return vec![];
+        }
+        let mut local = Vec::new();
+        {
+            let g = self.inner.read().await;
+            for m in g.catalog.values() {
+                if m.is_index {
+                    continue;
+                }
+                if m.symbol.to_lowercase().contains(&q)
+                    || m.code.to_lowercase().contains(&q)
+                    || m.name.to_lowercase().contains(&q)
+                    || m.en_name.to_lowercase().contains(&q)
+                {
+                    local.push(SearchResult {
+                        symbol: m.symbol.clone(),
+                        code: m.code.clone(),
+                        name: m.name.clone(),
+                        en_name: m.en_name.clone(),
+                        market: m.market,
+                        secid: m.secid.clone(),
+                        yahoo_symbol: m.yahoo_symbol.clone(),
+                    });
+                }
+            }
+        }
+        let remote = self.providers.search_stocks(query).await;
+        let mut seen: HashSet<String> = local.iter().map(|r| r.symbol.clone()).collect();
+        for r in remote {
+            if seen.insert(r.symbol.clone()) {
+                local.push(r);
+            }
+        }
+        local.truncate(15);
+        local
+    }
+
+    pub async fn add_watchlist(&self, item: SearchResult) -> Vec<Quote> {
+        let mut g = self.inner.write().await;
+        if !g.catalog.contains_key(&item.symbol) {
+            let meta = StockMeta {
+                symbol: item.symbol.clone(),
+                code: item.code.clone(),
+                name: item.name.clone(),
+                en_name: if item.en_name.is_empty() { item.code.clone() } else { item.en_name.clone() },
+                market: item.market,
+                currency: match item.market {
+                    MarketType::HK => "HKD".into(),
+                    MarketType::CN => "CNY".into(),
+                    MarketType::US => "USD".into(),
+                },
+                secid: item.secid.clone(),
+                yahoo_symbol: item.yahoo_symbol.clone(),
+                base_price: if item.market == MarketType::HK { 50.0 } else { 120.0 },
+                lot_size: if item.market == MarketType::HK { 100 } else { 1 },
+                is_index: false,
+            };
+            g.simulator.ensure_stock(&meta, None);
+            g.catalog.insert(item.symbol.clone(), meta);
+        }
+        if !g.watchlist_symbols.contains(&item.symbol) {
+            g.watchlist_symbols.insert(0, item.symbol);
+            g.save_prefs();
+        }
+        g.get_watchlist()
+    }
+
+    pub async fn remove_watchlist(&self, symbol: &str) -> Vec<Quote> {
+        let mut g = self.inner.write().await;
+        g.watchlist_symbols.retain(|s| s != symbol);
+        g.pinned_symbols.retain(|s| s != symbol);
+        g.save_prefs();
+        g.get_watchlist()
+    }
+
+    pub async fn toggle_pin(&self, symbol: &str) -> Vec<Quote> {
+        let mut g = self.inner.write().await;
+        if g.watchlist_symbols.iter().any(|s| s == symbol) {
+            if let Some(pos) = g.pinned_symbols.iter().position(|s| s == symbol) {
+                g.pinned_symbols.remove(pos);
+            } else {
+                g.pinned_symbols.insert(0, symbol.to_string());
+            }
+            g.save_prefs();
+        }
+        g.get_watchlist()
+    }
+
+    pub async fn sync_live_batch(&self) -> (Vec<Quote>, Option<ChinaMarketOverview>, MarketStatus) {
+        let metas = {
+            let g = self.inner.read().await;
+            g.tracked_metas()
+        };
+
+        let mut updated = Vec::new();
+        for chunk in metas.chunks(5) {
+            let futs = chunk.iter().map(|m| self.providers.fetch_quote(m));
+            let results = futures_join_all(futs).await;
+            let mut g = self.inner.write().await;
+            for (meta, res) in chunk.iter().zip(results.into_iter()) {
+                if let Some(q) = res {
+                    g.live_success_count += 1;
+                    g.live_quotes.insert(meta.symbol.clone(), q.clone());
+                    g.simulator.ensure_stock(meta, Some(&q));
+                    updated.push(q);
+                }
+            }
+        }
+
+        let live_ov = self.providers.fetch_china_overview().await;
+        let mut g = self.inner.write().await;
+        if let Some(ov) = &live_ov {
+            g.cn_overview = Some(ov.clone());
+        }
+        let status = g.get_status();
+        (updated, live_ov, status)
+    }
+
+    pub async fn tick_step(&self) -> (Vec<Quote>, Option<DetailUpdateEvent>, Option<ChinaMarketOverview>) {
+        let mut g = self.inner.write().await;
+        let metas = g.tracked_metas();
+        let active_sym = g.active_symbol.clone();
+        let now = Utc::now().timestamp_millis();
+
+        let mut quotes = Vec::with_capacity(metas.len());
+        let mut detail_evt = None;
+
+        for meta in &metas {
+            let is_live_fresh = g
+                .live_quotes
+                .get(&meta.symbol)
+                .map(|q| now - q.updated_at < 15_000)
+                .unwrap_or(false);
+            let (q, ob, tick, sim_cf) = g.simulator.step(meta, !is_live_fresh);
+            quotes.push(q);
+
+            if meta.symbol == active_sym && !meta.is_index {
+                let cf = g
+                    .live_capital_flows
+                    .get(&meta.symbol)
+                    .filter(|c| now - c.updated_at < 60_000)
+                    .cloned()
+                    .unwrap_or(sim_cf);
+                detail_evt = Some(DetailUpdateEvent {
+                    symbol: meta.symbol.clone(),
+                    order_book: ob,
+                    tick,
+                    capital_flow: cf,
+                });
+            }
+        }
+
+        let need_sim_ov = g
+            .cn_overview
+            .as_ref()
+            .map(|o| now - o.updated_at > 20_000)
+            .unwrap_or(true);
+        let sim_ov = if need_sim_ov {
+            let ov = g.build_sim_cn_overview();
+            g.cn_overview = Some(ov.clone());
+            Some(ov)
+        } else {
+            None
+        };
+
+        (quotes, detail_evt, sim_ov)
+    }
+}
+
+async fn futures_join_all<F, T>(futs: impl IntoIterator<Item = F>) -> Vec<T>
+where
+    F: std::future::Future<Output = T>,
+{
+    let mut out = Vec::new();
+    for f in futs {
+        out.push(f.await);
+    }
+    out
+}

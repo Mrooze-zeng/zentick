@@ -1,4 +1,4 @@
-name: Build & Release ZenTick (Windows)
+name: Build & Release ZenTick (Tauri v2 Windows)
 
 on:
   push:
@@ -22,25 +22,37 @@ jobs:
         with:
           node-version: 22
 
-      - name: Install dependencies
+      - name: Setup Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Rust cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Install frontend & Tauri CLI dependencies
         run: |
           npm install
-          npm --prefix server install
           npm --prefix client install
 
-      - name: Build server and client
-        run: npm run build
+      - name: Build Tauri v2 Windows application
+        run: npx tauri build
 
-      - name: Prune server devDependencies for smaller bundle
-        run: npm --prefix server prune --omit=dev
-
-      - name: Package Windows Portable & Installer EXE
-        run: npx electron-builder --win --publish never
+      - name: Prepare portable single-file EXE & installer artifacts
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path release | Out-Null
+          $ver = (Get-Content package.json | ConvertFrom-Json).version
+          Copy-Item "src-tauri/target/release/zentick.exe" "release/ZenTick-Portable-$ver-win-x64.exe"
+          Get-ChildItem "src-tauri/target/release/bundle/nsis/*.exe" | ForEach-Object {
+            Copy-Item $_.FullName "release/ZenTick-Setup-$ver-win-x64.exe"
+          }
+          Get-ChildItem release | Select-Object Name, Length
 
       - name: Upload Windows artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: ZenTick-Windows-x64
+          name: ZenTick-Tauri-Windows-x64
           path: |
             release/*.exe
 

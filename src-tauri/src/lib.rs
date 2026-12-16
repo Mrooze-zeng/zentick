@@ -1,0 +1,624 @@
+mod default_stocks;
+mod market_service;
+mod models;
+mod providers;
+mod simulator;
+mod trading_session;
+
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+use tauri::{
+    AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, PhysicalPosition, State,
+    WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent,
+};
+
+use crate::market_service::MarketService;
+use crate::models::{
+    KlineResponse, Quote, SearchResult, SnapshotPayload, StockDetailPayload, WidgetAnimEvent,
+};
+
+const COLLAPSED_W: f64 = 214.0;
+const COLLAPSED_H: f64 = 38.0;
+const EXPANDED_W: f64 = 416.0;
+const EXPANDED_H: f64 = 700.0;
+
+struct WidgetCtrl {
+    expanded: bool,
+    locked: bool,
+    collapsing: bool,
+    origin: String,
+    last_resize: Instant,
+    saved_collapsed_pos: Option<(f64, f64)>,
+    last_expanded_pos: Option<(f64, f64)>,
+}
+
+impl Default for WidgetCtrl {
+    fn default() -> Self {
+        Self {
+            expanded: false,
+            locked: false,
+            collapsing: false,
+            origin: "top right".into(),
+            last_resize: Instant::now() - Duration::from_secs(5),
+            saved_collapsed_pos: None,
+            last_expanded_pos: None,
+        }
+    }
+}
+
+struct AppState {
+    market: Arc<MarketService>,
+    widget_ctrl: Arc<Mutex<WidgetCtrl>>,
+    is_quitting: Arc<AtomicBool>,
+}
+
+fn ensure_widget_window(app: &AppHandle) -> Option<WebviewWindow> {
+    if let Some(win) = app.get_webview_window("widget") {
+        let _ = win.show();
+        let _ = win.set_always_on_top(true);
+        return Some(win);
+    }
+
+    let (start_x, start_y) = app
+        .primary_monitor()
+        .ok()
+        .flatten()
+        .map(|m| {
+            let scale = m.scale_factor();
+            let wa = m.work_area();
+            let wa_x = wa.position.x as f64 / scale;
+            let wa_y = wa.position.y as f64 / scale;
+            let wa_w = wa.size.width as f64 / scale;
+            (wa_x + wa_w - COLLAPSED_W - 24.0, wa_y + 24.0)
+        })
+        .unwrap_or((1000.0, 24.0));
+
+    let win = WebviewWindowBuilder::new(
+        app,
+        "widget",
+        WebviewUrl::App("index.html?mode=widget".into()),
+    )
+    .title("ZenTick 灵动看盘")
+    .inner_size(COLLAPSED_W, COLLAPSED_H)
+    .position(start_x, start_y)
+    .decorations(false)
+    .transparent(true)
+    .shadow(false)
+    .always_on_top(true)
+    .resizable(false)
+    .skip_taskbar(true)
+    .build()
+    .ok()?;
+
+    let app_handle = app.clone();
+    win.on_window_event(move |event| {
+        if let WindowEvent::CloseRequested { api, .. } = event {
+            let quitting = app_handle
+                .try_state::<AppState>()
+                .map(|s| s.is_quitting.load(Ordering::Relaxed))
+                .unwrap_or(false);
+            if !quitting {
+                api.prevent_close();
+                if let Some(w) = app_handle.get_webview_window("widget") {
+                    let _ = w.hide();
+                }
+            }
+        }
+    });
+
+    Some(win)
+}
+
+fn ensure_main_window(app: &AppHandle, maximize: bool) -> Option<WebviewWindow> {
+    if let Some(w) = app.get_webview_window("widget") {
+        let _ = w.hide();
+    }
+
+    if let Some(win) = app.get_webview_window("main") {
+        let _ = win.unminimize();
+        let _ = win.show();
+        if maximize {
+            let _ = win.maximize();
+        }
+        let _ = win.set_focus();
+        return Some(win);
+    }
+
+    let win = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
+        .title("ZenTick — 港美A股实时看盘终端")
+        .inner_size(1440.0, 900.0)
+        .min_inner_size(1120.0, 700.0)
+        .center()
+        .build()
+        .ok()?;
+
+    if maximize {
+        let _ = win.maximize();
+    }
+
+    let app_handle = app.clone();
+    win.on_window_event(move |event| {
+        if let WindowEvent::CloseRequested { api, .. } = event {
+            let quitting = app_handle
+                .try_state::<AppState>()
+                .map(|s| s.is_quitting.load(Ordering::Relaxed))
+                .unwrap_or(false);
+            if !quitting {
+                api.prevent_close();
+                if let Some(m) = app_handle.get_webview_window("main") {
+                    let _ = m.hide();
+                }
+                let _ = ensure_widget_window(&app_handle);
+            }
+        }
+    });
+
+    Some(win)
+}
+
+fn resize_widget_anchored(app: &AppHandle, expanded: bool) {
+    let Some(win) = app.get_webview_window("widget") else {
+        return;
+    };
+    let state = app.state::<AppState>();
+    let mut ctrl = state.widget_ctrl.lock().unwrap();
+    if ctrl.expanded == expanded {
+        return;
+    }
+
+    let scale = win.scale_factor().unwrap_or(1.0);
+    let pos = win
+        .outer_position()
+        .unwrap_or(PhysicalPosition::new(0, 0));
+    let cur_x = pos.x as f64 / scale;
+    let cur_y = pos.y as f64 / scale;
+    let (cur_w, cur_h) = if ctrl.expanded {
+        (EXPANDED_W, EXPANDED_H)
+    } else {
+        (COLLAPSED_W, COLLAPSED_H)
+    };
+    let (target_w, target_h) = if expanded {
+        (EXPANDED_W, EXPANDED_H)
+    } else {
+        (COLLAPSED_W, COLLAPSED_H)
+    };
+
+    let (wa_x, wa_y, wa_w, wa_h) = win
+        .current_monitor()
+        .ok()
+        .flatten()
+        .map(|m| {
+            let s = m.scale_factor();
+            let wa = m.work_area();
+            (
+                wa.position.x as f64 / s,
+                wa.position.y as f64 / s,
+                wa.size.width as f64 / s,
+                wa.size.height as f64 / s,
+            )
+        })
+        .unwrap_or((0.0, 0.0, 1920.0, 1040.0));
+
+    let (mut next_x, mut next_y) = if expanded {
+        ctrl.saved_collapsed_pos = Some((cur_x, cur_y));
+        let center_x = cur_x + cur_w / 2.0;
+        let center_y = cur_y + cur_h / 2.0;
+        let is_right = center_x > wa_x + wa_w / 2.0;
+        let is_bottom = center_y > wa_y + wa_h / 2.0;
+        ctrl.origin = format!(
+            "{} {}",
+            if is_bottom { "bottom" } else { "top" },
+            if is_right { "right" } else { "left" }
+        );
+        let nx = if is_right { cur_x + cur_w - target_w } else { cur_x };
+        let ny = if is_bottom { cur_y + cur_h - target_h } else { cur_y };
+        (nx, ny)
+    } else if let (Some((sx, sy)), Some((ex, ey))) = (ctrl.saved_collapsed_pos, ctrl.last_expanded_pos) {
+        (sx + (cur_x - ex), sy + (cur_y - ey))
+    } else {
+        (cur_x + cur_w - target_w, cur_y)
+    };
+
+    next_x = next_x.clamp(wa_x + 8.0, (wa_x + wa_w - target_w - 8.0).max(wa_x + 8.0));
+    next_y = next_y.clamp(wa_y + 8.0, (wa_y + wa_h - target_h - 8.0).max(wa_y + 8.0));
+
+    if expanded {
+        ctrl.last_expanded_pos = Some((next_x, next_y));
+    }
+    ctrl.expanded = expanded;
+    ctrl.last_resize = Instant::now();
+
+    let _ = win.set_size(LogicalSize::new(target_w, target_h));
+    let _ = win.set_position(LogicalPosition::new(next_x, next_y));
+    let _ = win.set_always_on_top(true);
+}
+
+fn trigger_smooth_expand(app: &AppHandle) {
+    resize_widget_anchored(app, true);
+    let state = app.state::<AppState>();
+    let origin = {
+        let mut c = state.widget_ctrl.lock().unwrap();
+        c.collapsing = false;
+        c.origin.clone()
+    };
+    let _ = app.emit(
+        "widget://expanded-changed",
+        WidgetAnimEvent {
+            expanded: true,
+            phase: "expanded".into(),
+            origin,
+        },
+    );
+}
+
+fn trigger_smooth_collapse(app: &AppHandle) {
+    let state = app.state::<AppState>();
+    let origin = {
+        let mut c = state.widget_ctrl.lock().unwrap();
+        if !c.expanded || c.collapsing {
+            return;
+        }
+        c.collapsing = true;
+        c.last_resize = Instant::now();
+        c.origin.clone()
+    };
+
+    let _ = app.emit(
+        "widget://expanded-changed",
+        WidgetAnimEvent {
+            expanded: true,
+            phase: "collapsing".into(),
+            origin: origin.clone(),
+        },
+    );
+
+    let handle = app.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(185)).await;
+        resize_widget_anchored(&handle, false);
+        let st = handle.state::<AppState>();
+        let orig = {
+            let mut c = st.widget_ctrl.lock().unwrap();
+            c.collapsing = false;
+            c.origin.clone()
+        };
+        let _ = handle.emit(
+            "widget://expanded-changed",
+            WidgetAnimEvent {
+                expanded: false,
+                phase: "collapsed".into(),
+                origin: orig,
+            },
+        );
+    });
+}
+
+#[tauri::command]
+async fn get_snapshot(state: State<'_, AppState>) -> Result<SnapshotPayload, String> {
+    Ok(state.market.get_snapshot().await)
+}
+
+#[tauri::command]
+async fn get_stock_detail(
+    symbol: String,
+    state: State<'_, AppState>,
+) -> Result<Option<StockDetailPayload>, String> {
+    Ok(state.market.get_stock_detail(&symbol).await)
+}
+
+#[tauri::command]
+async fn get_klines(
+    symbol: String,
+    interval: String,
+    state: State<'_, AppState>,
+) -> Result<KlineResponse, String> {
+    Ok(state.market.get_klines(&symbol, &interval).await)
+}
+
+#[tauri::command]
+async fn search_stocks(
+    query: String,
+    state: State<'_, AppState>,
+) -> Result<Vec<SearchResult>, String> {
+    Ok(state.market.search_stocks(&query).await)
+}
+
+#[tauri::command]
+async fn add_watchlist(
+    stock: SearchResult,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<Vec<Quote>, String> {
+    let wl = state.market.add_watchlist(stock).await;
+    let _ = app.emit("market://watchlist", &wl);
+    Ok(wl)
+}
+
+#[tauri::command]
+async fn remove_watchlist(
+    symbol: String,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<Vec<Quote>, String> {
+    let wl = state.market.remove_watchlist(&symbol).await;
+    let _ = app.emit("market://watchlist", &wl);
+    Ok(wl)
+}
+
+#[tauri::command]
+async fn toggle_pin(
+    symbol: String,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<Vec<Quote>, String> {
+    let wl = state.market.toggle_pin(&symbol).await;
+    let _ = app.emit("market://watchlist", &wl);
+    Ok(wl)
+}
+
+#[tauri::command]
+async fn set_active_symbol(symbol: String, state: State<'_, AppState>) -> Result<(), String> {
+    state.market.set_active_symbol(symbol).await;
+    Ok(())
+}
+
+#[tauri::command]
+fn open_widget_mode(app: AppHandle) -> bool {
+    let _ = ensure_widget_window(&app);
+    if let Some(m) = app.get_webview_window("main") {
+        let _ = m.hide();
+    }
+    true
+}
+
+#[tauri::command]
+fn open_full_mode(app: AppHandle) -> bool {
+    let _ = ensure_main_window(&app, true);
+    true
+}
+
+#[tauri::command]
+fn hide_to_tray(app: AppHandle) -> bool {
+    if let Some(w) = app.get_webview_window("widget") {
+        let _ = w.hide();
+    }
+    if let Some(m) = app.get_webview_window("main") {
+        let _ = m.hide();
+    }
+    true
+}
+
+#[tauri::command]
+fn toggle_always_on_top(app: AppHandle) -> bool {
+    if let Some(m) = app.get_webview_window("main") {
+        let next = !m.is_always_on_top().unwrap_or(false);
+        let _ = m.set_always_on_top(next);
+        return next;
+    }
+    false
+}
+
+#[tauri::command]
+fn get_always_on_top(app: AppHandle) -> bool {
+    app.get_webview_window("main")
+        .and_then(|m| m.is_always_on_top().ok())
+        .unwrap_or(false)
+}
+
+#[tauri::command]
+fn set_widget_expanded(expanded: bool, app: AppHandle) -> bool {
+    if expanded {
+        trigger_smooth_expand(&app);
+    } else {
+        trigger_smooth_collapse(&app);
+    }
+    expanded
+}
+
+#[tauri::command]
+fn set_widget_locked(locked: bool, state: State<'_, AppState>) -> bool {
+    let mut ctrl = state.widget_ctrl.lock().unwrap();
+    ctrl.locked = locked;
+    locked
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    tauri::Builder::default()
+        .setup(|app| {
+            let prefs_dir = app
+                .path()
+                .app_data_dir()
+                .unwrap_or_else(|_| std::env::current_dir().unwrap_or_default());
+            let prefs_path = prefs_dir.join(".user-prefs.json");
+            let market = Arc::new(MarketService::new(prefs_path));
+            let widget_ctrl = Arc::new(Mutex::new(WidgetCtrl::default()));
+            let is_quitting = Arc::new(AtomicBool::new(false));
+
+            app.manage(AppState {
+                market: market.clone(),
+                widget_ctrl: widget_ctrl.clone(),
+                is_quitting: is_quitting.clone(),
+            });
+
+            // Build System Tray
+            let open_full_i = MenuItem::with_id(app, "open_full", "打开完整看盘终端", true, None::<&str>)?;
+            let show_widget_i = MenuItem::with_id(app, "show_widget", "显示悬浮胶囊", true, None::<&str>)?;
+            let hide_widget_i = MenuItem::with_id(app, "hide_widget", "隐藏悬浮胶囊", true, None::<&str>)?;
+            let sep = PredefinedMenuItem::separator(app)?;
+            let quit_i = MenuItem::with_id(app, "quit", "彻底退出 ZenTick", true, None::<&str>)?;
+            let menu = Menu::with_items(app, &[&open_full_i, &show_widget_i, &hide_widget_i, &sep, &quit_i])?;
+
+            let mut tray_builder = TrayIconBuilder::new()
+                .menu(&menu)
+                .tooltip("ZenTick — 港美A股实时看盘（后台运行中）")
+                .show_menu_on_left_click(false)
+                .on_menu_event(|app, event| match event.id.as_ref() {
+                    "open_full" => {
+                        let _ = ensure_main_window(app, true);
+                    }
+                    "show_widget" => {
+                        let _ = ensure_widget_window(app);
+                    }
+                    "hide_widget" => {
+                        if let Some(w) = app.get_webview_window("widget") {
+                            let _ = w.hide();
+                        }
+                    }
+                    "quit" => {
+                        if let Some(st) = app.try_state::<AppState>() {
+                            st.is_quitting.store(true, Ordering::Relaxed);
+                        }
+                        app.exit(0);
+                    }
+                    _ => {}
+                })
+                .on_tray_icon_event(|tray, event| {
+                    if let TrayIconEvent::Click {
+                        button: MouseButton::Left,
+                        button_state: MouseButtonState::Up,
+                        ..
+                    } = event
+                    {
+                        let _ = ensure_main_window(tray.app_handle(), true);
+                    }
+                });
+
+            if let Some(icon) = app.default_window_icon() {
+                tray_builder = tray_builder.icon(icon.clone());
+            }
+            let _tray = tray_builder.build(app)?;
+
+            // Start in floating capsule mode by default (or full mode if --full passed)
+            let force_full = std::env::args().any(|a| a == "--full");
+            if force_full {
+                let _ = ensure_main_window(app.handle(), false);
+            } else {
+                let _ = ensure_widget_window(app.handle());
+            }
+
+            // Background task 1: Poll live EastMoney / Yahoo quotes every 8s
+            let handle_live = app.handle().clone();
+            let market_live = market.clone();
+            tauri::async_runtime::spawn(async move {
+                loop {
+                    let (quotes, ov, status) = market_live.sync_live_batch().await;
+                    if !quotes.is_empty() {
+                        let _ = handle_live.emit("market://quotes", &quotes);
+                    }
+                    if let Some(overview) = ov {
+                        let _ = handle_live.emit("market://cn-overview", &overview);
+                    }
+                    let _ = handle_live.emit("market://status", &status);
+                    tokio::time::sleep(Duration::from_secs(8)).await;
+                }
+            });
+
+            // Background task 2: Push live ticks / order book / capital flow every 1.2s
+            let handle_tick = app.handle().clone();
+            let market_tick = market.clone();
+            tauri::async_runtime::spawn(async move {
+                loop {
+                    tokio::time::sleep(Duration::from_millis(1200)).await;
+                    let (quotes, detail, sim_ov) = market_tick.tick_step().await;
+                    if !quotes.is_empty() {
+                        let _ = handle_tick.emit("market://quotes", &quotes);
+                    }
+                    if let Some(d) = detail {
+                        let _ = handle_tick.emit("market://detail", &d);
+                    }
+                    if let Some(ov) = sim_ov {
+                        let _ = handle_tick.emit("market://cn-overview", &ov);
+                    }
+                }
+            });
+
+            // Background task 3: Global 60ms cursor hover polling for smooth capsule expand/collapse
+            let handle_hover = app.handle().clone();
+            tauri::async_runtime::spawn(async move {
+                let mut inside_since: Option<Instant> = None;
+                let mut outside_since: Option<Instant> = None;
+                loop {
+                    tokio::time::sleep(Duration::from_millis(60)).await;
+                    let Some(win) = handle_hover.get_webview_window("widget") else {
+                        continue;
+                    };
+                    if !win.is_visible().unwrap_or(false) {
+                        inside_since = None;
+                        outside_since = None;
+                        continue;
+                    }
+
+                    let (expanded, locked, collapsing, last_resize) = {
+                        let st = handle_hover.state::<AppState>();
+                        let c = st.widget_ctrl.lock().unwrap();
+                        (c.expanded, c.locked, c.collapsing, c.last_resize)
+                    };
+                    if collapsing || last_resize.elapsed() < Duration::from_millis(320) {
+                        continue;
+                    }
+
+                    let Ok(cursor) = handle_hover.cursor_position() else {
+                        continue;
+                    };
+                    let Ok(pos) = win.outer_position() else {
+                        continue;
+                    };
+                    let Ok(size) = win.outer_size() else {
+                        continue;
+                    };
+
+                    let pad = if expanded { 14.0 } else { 4.0 };
+                    let is_inside = cursor.x >= pos.x as f64 - pad
+                        && cursor.x <= (pos.x as f64 + size.width as f64) + pad
+                        && cursor.y >= pos.y as f64 - pad
+                        && cursor.y <= (pos.y as f64 + size.height as f64) + pad;
+
+                    if is_inside {
+                        outside_since = None;
+                        if !expanded {
+                            let start = inside_since.get_or_insert_with(Instant::now);
+                            if start.elapsed() >= Duration::from_millis(200) {
+                                trigger_smooth_expand(&handle_hover);
+                                inside_since = None;
+                            }
+                        }
+                    } else {
+                        inside_since = None;
+                        if expanded && !locked {
+                            let start = outside_since.get_or_insert_with(Instant::now);
+                            if start.elapsed() >= Duration::from_millis(320) {
+                                trigger_smooth_collapse(&handle_hover);
+                                outside_since = None;
+                            }
+                        }
+                    }
+                }
+            });
+
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            get_snapshot,
+            get_stock_detail,
+            get_klines,
+            search_stocks,
+            add_watchlist,
+            remove_watchlist,
+            toggle_pin,
+            set_active_symbol,
+            open_widget_mode,
+            open_full_mode,
+            hide_to_tray,
+            toggle_always_on_top,
+            get_always_on_top,
+            set_widget_expanded,
+            set_widget_locked,
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running ZenTick");
+}

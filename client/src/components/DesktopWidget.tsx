@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 import { ChinaOverviewChart } from './ChinaOverviewChart';
 import { useMarketStream } from '../hooks/useMarketStream';
+import { desktopBridge } from '../services/desktopBridge';
 import { ColorScheme, KlineBar, KlineInterval } from '../types';
 import {
   formatAmount,
@@ -76,7 +77,7 @@ export const DesktopWidget: React.FC<DesktopWidgetProps> = ({ onExitWebPreview }
   const enterTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const leaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const isElectron = Boolean(window.electronAPI?.isElectron);
+  const isDesktop = desktopBridge.isDesktop();
 
   const {
     connected,
@@ -87,7 +88,7 @@ export const DesktopWidget: React.FC<DesktopWidgetProps> = ({ onExitWebPreview }
     capitalFlow,
     cnOverview,
     togglePin,
-    getApiUrl,
+    fetchKlines,
   } = useMarketStream(selectedSymbol);
 
   // Auto-focus #1 priority (pinned) stock on initial watchlist load
@@ -102,20 +103,15 @@ export const DesktopWidget: React.FC<DesktopWidgetProps> = ({ onExitWebPreview }
   useEffect(() => {
     document.documentElement.classList.add('widget-mode');
     document.body.classList.add('widget-mode');
-    const unsub = window.electronAPI?.onWidgetExpandedChanged?.((state) => {
-      if (typeof state === 'boolean') {
-        setExpanded(state);
-        setAnimPhase(state ? 'expanded' : 'collapsed');
-      } else {
-        setExpanded(state.expanded);
-        setAnimPhase(state.phase);
-        if (state.origin) setTransformOrigin(state.origin);
-      }
+    const unsub = desktopBridge.onWidgetExpandedChanged((state) => {
+      setExpanded(state.expanded);
+      setAnimPhase(state.phase);
+      if (state.origin) setTransformOrigin(state.origin);
     });
     return () => {
       document.documentElement.classList.remove('widget-mode');
       document.body.classList.remove('widget-mode');
-      unsub?.();
+      unsub();
       if (enterTimerRef.current) clearTimeout(enterTimerRef.current);
       if (leaveTimerRef.current) clearTimeout(leaveTimerRef.current);
     };
@@ -127,15 +123,8 @@ export const DesktopWidget: React.FC<DesktopWidgetProps> = ({ onExitWebPreview }
     let cancelled = false;
     async function loadChart() {
       try {
-        const res = await fetch(
-          getApiUrl(
-            `/api/stock/${encodeURIComponent(selectedSymbol)}/klines?interval=${chartInterval}`
-          )
-        );
-        if (!res.ok || cancelled) return;
-        const data = (await res.json()) as { bars?: KlineBar[] };
+        const data = await fetchKlines(selectedSymbol, chartInterval);
         if (!cancelled && Array.isArray(data.bars)) {
-          // Keep full valid trading session for intraday; cap to 90 bars for 5m / 1D
           setChartBars(chartInterval === 'intraday' ? data.bars : data.bars.slice(-90));
         }
       } catch {
@@ -150,7 +139,7 @@ export const DesktopWidget: React.FC<DesktopWidgetProps> = ({ onExitWebPreview }
       cancelled = true;
       clearInterval(refreshTimer);
     };
-  }, [selectedSymbol, chartInterval, expanded, getApiUrl]);
+  }, [selectedSymbol, chartInterval, expanded, fetchKlines]);
 
   // Live-update last chart point when selectedQuote price ticks
   useEffect(() => {
@@ -172,14 +161,14 @@ export const DesktopWidget: React.FC<DesktopWidgetProps> = ({ onExitWebPreview }
 
   const syncWindowExpanded = (next: boolean) => {
     setExpanded(next);
-    if (window.electronAPI?.setWidgetExpanded) {
-      window.electronAPI.setWidgetExpanded(next).catch(() => {});
+    if (isDesktop) {
+      desktopBridge.setWidgetExpanded(next).catch(() => {});
     }
   };
 
-  // In Electron mode, main-process global cursor polling is the single source of truth
+  // In Desktop mode (Tauri / Electron), main-process global cursor polling is the single source of truth
   const handleMouseEnter = () => {
-    if (isElectron) return;
+    if (isDesktop) return;
     if (leaveTimerRef.current) {
       clearTimeout(leaveTimerRef.current);
       leaveTimerRef.current = null;
@@ -191,7 +180,7 @@ export const DesktopWidget: React.FC<DesktopWidgetProps> = ({ onExitWebPreview }
   };
 
   const handleMouseLeave = () => {
-    if (isElectron) return;
+    if (isDesktop) return;
     if (enterTimerRef.current) {
       clearTimeout(enterTimerRef.current);
       enterTimerRef.current = null;
@@ -205,14 +194,14 @@ export const DesktopWidget: React.FC<DesktopWidgetProps> = ({ onExitWebPreview }
   const handleToggleLock = () => {
     setLocked((prev) => {
       const next = !prev;
-      window.electronAPI?.setWidgetLocked?.(next).catch(() => {});
+      desktopBridge.setWidgetLocked(next).catch(() => {});
       return next;
     });
   };
 
   const handleOpenFull = () => {
-    if (window.electronAPI?.openFullMode) {
-      window.electronAPI.openFullMode().catch(() => {});
+    if (isDesktop) {
+      desktopBridge.openFullMode().catch(() => {});
     } else if (onExitWebPreview) {
       onExitWebPreview();
     }
@@ -380,8 +369,13 @@ export const DesktopWidget: React.FC<DesktopWidgetProps> = ({ onExitWebPreview }
           } hover:bg-[#162033] border border-sky-400/45 flex items-center justify-between gap-1.5 px-2.5 cursor-pointer transition-colors overflow-hidden`}
         >
           <span
+            data-tauri-drag-region
             className="widget-drag text-slate-500 hover:text-slate-300 cursor-grab active:cursor-grabbing flex items-center shrink-0"
             title="按住拖动位置"
+            onMouseDown={(e) => {
+              e.stopPropagation();
+              desktopBridge.startDragging();
+            }}
             onClick={(e) => e.stopPropagation()}
           >
             <GripHorizontal className="w-3 h-3" />
@@ -427,7 +421,14 @@ export const DesktopWidget: React.FC<DesktopWidgetProps> = ({ onExitWebPreview }
         } border border-slate-700/85 shadow-2xl flex flex-col overflow-hidden text-slate-100`}
       >
         {/* Draggable Top Bar */}
-        <div className="widget-drag h-9 shrink-0 px-2.5 bg-[#121928]/95 border-b border-slate-800 flex items-center justify-between gap-2">
+        <div
+          data-tauri-drag-region
+          onMouseDown={(e) => {
+            if ((e.target as HTMLElement).closest('button')) return;
+            desktopBridge.startDragging();
+          }}
+          className="widget-drag h-9 shrink-0 px-2.5 bg-[#121928]/95 border-b border-slate-800 flex items-center justify-between gap-2"
+        >
           <div className="flex items-center gap-1.5 min-w-0">
             <GripHorizontal className="w-3.5 h-3.5 text-slate-500 shrink-0" />
             <span className="text-xs font-bold text-slate-100 truncate">ZenTick 灵动看盘</span>
@@ -459,14 +460,14 @@ export const DesktopWidget: React.FC<DesktopWidgetProps> = ({ onExitWebPreview }
             </button>
             <button
               onClick={handleOpenFull}
-              title={isElectron ? '切回完整看盘终端' : '退出小组件预览'}
+              title={isDesktop ? '切回完整看盘终端' : '退出小组件预览'}
               className="h-6 w-6 rounded bg-slate-800/90 hover:bg-sky-600/80 text-slate-300 hover:text-white flex items-center justify-center cursor-pointer transition-colors"
             >
               <Maximize2 className="w-3 h-3" />
             </button>
-            {isElectron && (
+            {isDesktop && (
               <button
-                onClick={() => window.electronAPI?.hideToTray?.().catch(() => {})}
+                onClick={() => desktopBridge.hideToTray().catch(() => {})}
                 title="隐藏到系统托盘（后台运行）"
                 className="h-6 w-6 rounded bg-slate-800/90 hover:bg-slate-700 text-slate-400 hover:text-slate-100 flex items-center justify-center cursor-pointer transition-colors"
               >

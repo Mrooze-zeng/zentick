@@ -22,7 +22,7 @@ interface ChartPanelProps {
   symbol: string;
   quote: Quote | null;
   colorScheme: ColorScheme;
-  getApiUrl: (path: string) => string;
+  fetchKlines: (symbol: string, interval: KlineInterval) => Promise<{ bars: KlineBar[]; source: string }>;
 }
 
 const INTERVALS: Array<{ key: KlineInterval; label: string }> = [
@@ -57,7 +57,7 @@ export const ChartPanel: React.FC<ChartPanelProps> = ({
   symbol,
   quote,
   colorScheme,
-  getApiUrl,
+  fetchKlines,
 }) => {
   const [interval, setInterval] = useState<KlineInterval>('intraday');
   const [showMA, setShowMA] = useState(true);
@@ -84,11 +84,7 @@ export const ChartPanel: React.FC<ChartPanelProps> = ({
     async function load() {
       setLoading(true);
       try {
-        const res = await fetch(
-          getApiUrl(`/api/stock/${encodeURIComponent(symbol)}/klines?interval=${interval}`)
-        );
-        if (!res.ok || cancelled) return;
-        const data = (await res.json()) as { bars: KlineBar[]; source: string };
+        const data = await fetchKlines(symbol, interval);
         if (cancelled) return;
         // Deduplicate & sort ascending by timestamp (required by lightweight-charts)
         const map = new Map<number, KlineBar>();
@@ -107,7 +103,7 @@ export const ChartPanel: React.FC<ChartPanelProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [symbol, interval, getApiUrl]);
+  }, [symbol, interval, fetchKlines]);
 
   // Render chart
   useEffect(() => {

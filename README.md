@@ -4,10 +4,10 @@
   <p><strong>极简灵动的港股 · 美股 · A 股实时看盘终端 & 桌面悬浮胶囊</strong></p>
 
   <p>
-    <img src="https://img.shields.io/badge/Electron-35-47848F?style=flat-square&logo=electron&logoColor=white" alt="Electron" />
+    <img src="https://img.shields.io/badge/Tauri-v2-FFC131?style=flat-square&logo=tauri&logoColor=black" alt="Tauri v2" />
+    <img src="https://img.shields.io/badge/Rust-Native-000000?style=flat-square&logo=rust&logoColor=white" alt="Rust" />
     <img src="https://img.shields.io/badge/React-19-61DAFB?style=flat-square&logo=react&logoColor=black" alt="React" />
     <img src="https://img.shields.io/badge/TypeScript-5.8-3178C6?style=flat-square&logo=typescript&logoColor=white" alt="TypeScript" />
-    <img src="https://img.shields.io/badge/Node.js-WebSocket-339933?style=flat-square&logo=node.js&logoColor=white" alt="Node.js" />
     <img src="https://img.shields.io/badge/TradingView-Lightweight_Charts-131722?style=flat-square" alt="Lightweight Charts" />
   </p>
 </div>
@@ -51,24 +51,18 @@
 ### 方式二：本地源码运行
 
 ```bash
-# 1. 安装根目录、后端、前端全部依赖
-npm run install:all
+# 1. 安装依赖（需已安装 Rust 工具链与 Node.js）
+npm install && npm --prefix client install
 
-# 2. 启动桌面悬浮胶囊模式（推荐）
-npm run dev:widget
-
-# 或启动完整看盘终端模式
+# 2. 启动 Tauri v2 桌面端（默认以置顶悬浮胶囊启动，纯 Rust 内置行情引擎，无需 Node 后端）
 npm run dev
+
+# 3. 本地打包超轻量 Windows EXE（~6-10 MB）
+npm run build:tauri
 
 # 或仅启动 Web 浏览器模式（访问 http://127.0.0.1:5173）
 npm run dev:web
 ```
-
-> **WSL 用户提示**：如果在 Windows 11 的 WSL Ubuntu 中开发，为了让悬浮胶囊能够真正置顶在所有 Windows 应用之上并拥有透明圆角效果，执行一次以下命令安装 Windows 原生 Electron 外壳即可：
-> ```bash
-> npm run setup:win-electron
-> npm run dev:widget
-> ```
 
 ---
 

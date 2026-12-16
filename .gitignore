@@ -3,6 +3,7 @@ server/node_modules/
 client/node_modules/
 server/dist/
 client/dist/
+src-tauri/target/
 release/
 .electron-win/
 .user-prefs.json

@@ -10,6 +10,7 @@ import {
   WifiOff,
   X,
 } from 'lucide-react';
+import { desktopBridge } from '../services/desktopBridge';
 import { ColorScheme, MarketStatus, Quote, SearchResult } from '../types';
 import { formatPct, formatPrice, getChangeTextClass } from '../utils/format';
 
@@ -43,13 +44,13 @@ export const TopBar: React.FC<TopBarProps> = ({
   const [pinned, setPinned] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
 
-  const isElectron = Boolean(window.electronAPI?.isElectron);
+  const isDesktop = desktopBridge.isDesktop();
 
   useEffect(() => {
-    if (window.electronAPI?.getAlwaysOnTop) {
-      window.electronAPI.getAlwaysOnTop().then(setPinned).catch(() => {});
+    if (isDesktop) {
+      desktopBridge.getAlwaysOnTop().then(setPinned).catch(() => {});
     }
-  }, []);
+  }, [isDesktop]);
 
   useEffect(() => {
     const handleClickOutside = (e: MouseEvent) => {
@@ -80,8 +81,8 @@ export const TopBar: React.FC<TopBarProps> = ({
   }, [query, onSearch]);
 
   const handleTogglePin = async () => {
-    if (!window.electronAPI?.toggleAlwaysOnTop) return;
-    const next = await window.electronAPI.toggleAlwaysOnTop();
+    if (!isDesktop) return;
+    const next = await desktopBridge.toggleAlwaysOnTop();
     setPinned(next);
   };
 
@@ -308,8 +309,8 @@ export const TopBar: React.FC<TopBarProps> = ({
           <span className="hidden md:inline">悬浮小组件</span>
         </button>
 
-        {/* Electron Always-on-Top */}
-        {isElectron && (
+        {/* Desktop Always-on-Top */}
+        {isDesktop && (
           <button
             onClick={handleTogglePin}
             title={pinned ? '取消窗口置顶' : '窗口置顶'}
