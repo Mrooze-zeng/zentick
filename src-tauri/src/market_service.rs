@@ -417,14 +417,27 @@ impl MarketService {
 
         let mut updated = Vec::new();
         for chunk in metas.chunks(5) {
-            let futs = chunk.iter().map(|m| self.providers.fetch_quote(m));
-            let results = futures_join_all(futs).await;
+            let mut set = tokio::task::JoinSet::new();
+            for m in chunk {
+                let prov = self.providers.clone();
+                let meta_clone = m.clone();
+                set.spawn(async move {
+                    let res = prov.fetch_quote(&meta_clone).await;
+                    (meta_clone, res)
+                });
+            }
+            let mut results = Vec::with_capacity(chunk.len());
+            while let Some(joined) = set.join_next().await {
+                if let Ok(pair) = joined {
+                    results.push(pair);
+                }
+            }
             let mut g = self.inner.write().await;
-            for (meta, res) in chunk.iter().zip(results.into_iter()) {
+            for (meta, res) in results {
                 if let Some(q) = res {
                     g.live_success_count += 1;
                     g.live_quotes.insert(meta.symbol.clone(), q.clone());
-                    g.simulator.ensure_stock(meta, Some(&q));
+                    g.simulator.ensure_stock(&meta, Some(&q));
                     updated.push(q);
                 }
             }
@@ -488,15 +501,4 @@ impl MarketService {
 
         (quotes, detail_evt, sim_ov)
     }
-}
-
-async fn futures_join_all<F, T>(futs: impl IntoIterator<Item = F>) -> Vec<T>
-where
-    F: std::future::Future<Output = T>,
-{
-    let mut out = Vec::new();
-    for f in futs {
-        out.push(f.await);
-    }
-    out
 }
