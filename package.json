@@ -1,6 +1,6 @@
 {
   "name": "zentick",
-  "version": "2.2.0",
+  "version": "2.2.1",
   "description": "ZenTick — HK, US & CN A-Share Real-Time Stock Terminal & Floating Desktop Capsule (Tauri v2 + Rust + React)",
   "author": "Mrooze-zeng",
   "license": "MIT",

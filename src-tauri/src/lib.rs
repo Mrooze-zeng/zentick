@@ -446,10 +446,10 @@ async fn perform_update(
 ) -> Result<String, String> {
     #[cfg(target_os = "windows")]
     {
-        if let (Some(url), Some(name)) = (download_url, asset_name) {
+        if let (Some(url), Some(name)) = (download_url.as_deref(), asset_name.as_deref()) {
             if name.to_lowercase().ends_with(".exe") {
                 let handle = app.clone();
-                let dest = updater::download_asset_to_temp(&url, &name, move |progress| {
+                let dest = updater::download_asset_to_temp(url, name, move |progress| {
                     let _ = handle.emit("update://progress", &progress);
                 })
                 .await?;
