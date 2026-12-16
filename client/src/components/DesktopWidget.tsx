@@ -365,7 +365,7 @@ export const DesktopWidget: React.FC<DesktopWidgetProps> = ({ onExitWebPreview }
           className={`animate-pill-appear w-full h-full ${
             isWindows
               ? 'rounded-full bg-[#0f1522]/92 backdrop-blur-md'
-              : 'rounded-full bg-[#0f1522]'
+              : 'rounded-none bg-[#0f1522]'
           } hover:bg-[#162033] border border-sky-400/45 flex items-center justify-between gap-1.5 px-2.5 cursor-pointer transition-colors overflow-hidden`}
         >
           <span

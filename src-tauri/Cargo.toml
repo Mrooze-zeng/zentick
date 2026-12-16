@@ -1,6 +1,6 @@
 [package]
 name = "zentick"
-version = "2.0.2"
+version = "2.1.0"
 description = "ZenTick — HK, US & CN A-Share Real-Time Stock Terminal & Floating Desktop Capsule"
 authors = ["Mrooze-zeng"]
 edition = "2021"
@@ -13,13 +13,16 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-tauri = { version = "2", features = ["tray-icon", "image-png"] }
+tauri = { version = "2", features = ["image-png"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync"] }
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 urlencoding = "2"
+
+[target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
+tauri = { version = "2", features = ["tray-icon", "image-png"] }
 
 [profile.release]
 panic = "abort"

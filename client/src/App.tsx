@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { CapitalFlowPanel } from './components/CapitalFlowPanel';
 import { ChartPanel } from './components/ChartPanel';
 import { DesktopWidget } from './components/DesktopWidget';
+import { MobileTerminal } from './components/MobileTerminal';
 import { OrderBookPanel } from './components/OrderBookPanel';
 import { StockHeader } from './components/StockHeader';
 import { TopBar } from './components/TopBar';
@@ -47,13 +48,35 @@ class AppErrorBoundary extends React.Component<
   }
 }
 
+function isMobileMode(): boolean {
+  const injected = (window as unknown as { __ZENTICK_MODE__?: string }).__ZENTICK_MODE__;
+  if (injected === 'mobile') return true;
+  if (injected === 'widget') return false;
+  return window.innerWidth < 768;
+}
+
 export const App: React.FC = () => {
   const [webWidgetPreview, setWebWidgetPreview] = useState(false);
+  const [mobileLayout, setMobileLayout] = useState<boolean>(isMobileMode);
+
+  useEffect(() => {
+    const onResize = () => setMobileLayout(isMobileMode());
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
 
   if (isWidgetWindow()) {
     return (
       <AppErrorBoundary>
         <DesktopWidget />
+      </AppErrorBoundary>
+    );
+  }
+
+  if (mobileLayout) {
+    return (
+      <AppErrorBoundary>
+        <MobileTerminal />
       </AppErrorBoundary>
     );
   }

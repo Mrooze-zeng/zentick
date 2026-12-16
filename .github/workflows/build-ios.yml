@@ -1,0 +1,44 @@
+name: Build ZenTick iOS (Manual)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build-ios:
+    runs-on: macos-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Setup Rust stable with iOS targets
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios,aarch64-apple-ios-sim
+
+      - name: Rust cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Install frontend & Tauri CLI dependencies
+        run: |
+          npm install
+          npm --prefix client install
+
+      - name: Initialize & build unsigned iOS app
+        run: |
+          npx tauri ios init --ci
+          npx tauri ios build --debug --target aarch64-sim
+
+      - name: Upload iOS simulator app bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: ZenTick-iOS-Simulator
+          path: |
+            src-tauri/gen/apple/build/arm64-sim/*.app

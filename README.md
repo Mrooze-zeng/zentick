@@ -51,10 +51,12 @@
 
 ## 快速开始
 
-### 方式一：直接下载 Windows 可执行文件（推荐）
+### 方式一：直接下载安装包（Windows / Android，推荐）
 前往 **[Releases](https://github.com/Mrooze-zeng/zentick/releases/latest)** 下载：
-- `ZenTick-Portable-x.x.x-win-x64.exe`：单文件绿色免安装版，双击即用
-- `ZenTick-Setup-x.x.x-win-x64.exe`：标准 Windows 安装程序
+- `ZenTick-Portable-x.x.x-win-x64.exe`：Windows 单文件绿色免安装版，双击即用
+- `ZenTick-Setup-x.x.x-win-x64.exe`：Windows 标准安装程序
+- `ZenTick-x.x.x-android-arm64.apk`：Android 手机端安装包（已签名，支持竖屏四栏看盘）
+- **iOS**：可在 GitHub Actions 中手动触发 `Build ZenTick iOS` 工作流构建（真机安装需 Apple 开发者证书签名）
 
 ### 方式二：本地源码开发与打包
 
