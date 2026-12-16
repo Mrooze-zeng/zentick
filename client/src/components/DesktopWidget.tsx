@@ -161,21 +161,25 @@ export const DesktopWidget: React.FC<DesktopWidgetProps> = ({ onExitWebPreview }
   }, [watchlist]);
 
   useEffect(() => {
-    document.documentElement.classList.add('widget-mode');
-    document.body.classList.add('widget-mode');
+    if (isDesktop) {
+      document.documentElement.classList.add('widget-mode');
+      document.body.classList.add('widget-mode');
+    }
     const unsub = desktopBridge.onWidgetExpandedChanged((state) => {
       setExpanded(state.expanded);
       setAnimPhase(state.phase);
       if (state.origin) setTransformOrigin(state.origin);
     });
     return () => {
-      document.documentElement.classList.remove('widget-mode');
-      document.body.classList.remove('widget-mode');
+      if (isDesktop) {
+        document.documentElement.classList.remove('widget-mode');
+        document.body.classList.remove('widget-mode');
+      }
       unsub();
       if (enterTimerRef.current) clearTimeout(enterTimerRef.current);
       if (leaveTimerRef.current) clearTimeout(leaveTimerRef.current);
     };
-  }, []);
+  }, [isDesktop]);
 
   // Fetch kline/intraday bars for the mini trend chart whenever expanded or symbol/interval changes
   useEffect(() => {
@@ -406,10 +410,11 @@ export const DesktopWidget: React.FC<DesktopWidgetProps> = ({ onExitWebPreview }
   }, [hoverIdx, trendSvg, chartBars, chartInterval, selectedQuote?.market]);
 
   const supportsTransparentPill =
-    typeof navigator !== 'undefined' &&
-    (navigator.userAgent.includes('Windows') ||
-      navigator.userAgent.includes('Macintosh') ||
-      navigator.userAgent.includes('Mac OS'));
+    !isDesktop ||
+    (typeof navigator !== 'undefined' &&
+      (navigator.userAgent.includes('Windows') ||
+        navigator.userAgent.includes('Macintosh') ||
+        navigator.userAgent.includes('Mac OS')));
 
   // Collapsed capsule: scrolls real-time stock quotes (priority stocks first)
   if (!expanded) {
@@ -421,7 +426,9 @@ export const DesktopWidget: React.FC<DesktopWidgetProps> = ({ onExitWebPreview }
         onMouseEnter={handleMouseEnter}
         onMouseLeave={handleMouseLeave}
         onClick={() => syncWindowExpanded(true)}
-        className={`w-full h-full flex items-center justify-center select-none ${
+        className={`${
+          isDesktop ? 'w-full h-full' : 'w-[228px] h-[38px]'
+        } flex items-center justify-center select-none ${
           supportsTransparentPill ? 'p-[3px] bg-transparent' : 'bg-[#0f1522]'
         }`}
       >
@@ -474,7 +481,11 @@ export const DesktopWidget: React.FC<DesktopWidgetProps> = ({ onExitWebPreview }
     <div
       onMouseEnter={handleMouseEnter}
       onMouseLeave={handleMouseLeave}
-      className={`w-full h-full select-none ${supportsTransparentPill ? 'p-1 bg-transparent' : 'bg-[#0d121c]'}`}
+      className={`${
+        isDesktop
+          ? 'w-full h-full'
+          : 'w-[416px] max-w-[calc(100vw-24px)] h-[700px] max-h-[calc(100vh-48px)]'
+      } select-none ${supportsTransparentPill ? 'p-1 bg-transparent' : 'bg-[#0d121c]'}`}
     >
       <div
         style={{ transformOrigin }}

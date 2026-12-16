@@ -1,4 +1,5 @@
 import React, { Suspense, lazy, useEffect, useState } from 'react';
+import { isTauriApp } from './services/desktopBridge';
 
 const DesktopWidget = lazy(() =>
   import('./components/DesktopWidget').then((m) => ({ default: m.DesktopWidget }))
@@ -64,6 +65,19 @@ export const App: React.FC = () => {
   }, []);
 
   if (isWidgetWindow()) {
+    if (!isTauriApp()) {
+      return (
+        <AppErrorBoundary>
+          <div className="h-screen w-screen bg-[#0b0e14] relative overflow-hidden">
+            <div className="fixed top-6 right-6 z-50 flex items-start justify-end">
+              <Suspense fallback={null}>
+                <DesktopWidget />
+              </Suspense>
+            </div>
+          </div>
+        </AppErrorBoundary>
+      );
+    }
     return (
       <AppErrorBoundary>
         <Suspense fallback={null}>
@@ -85,13 +99,30 @@ export const App: React.FC = () => {
 
   if (webWidgetPreview) {
     return (
-      <div className="h-screen w-screen bg-[#0b0e14] flex items-center justify-center relative">
-        <div className="fixed top-6 right-6 z-50 w-[416px] h-[700px] flex items-start justify-end">
-          <Suspense fallback={null}>
-            <DesktopWidget onExitWebPreview={() => setWebWidgetPreview(false)} />
-          </Suspense>
+      <AppErrorBoundary>
+        <div className="h-screen w-screen bg-[#0b0e14] flex flex-col items-center justify-center gap-3 relative overflow-hidden select-none">
+          <div className="text-center space-y-1.5 px-6">
+            <div className="text-sm font-semibold text-slate-200">
+              悬浮小组件预览模式
+            </div>
+            <p className="text-xs text-slate-400">
+              鼠标悬停或点击右上角圆弧胶囊即可展开实时行情，移开自动收起
+            </p>
+          </div>
+          <button
+            onClick={() => setWebWidgetPreview(false)}
+            className="px-3.5 py-1.5 rounded-lg text-xs font-medium bg-[#182032] hover:bg-[#222d45] border border-slate-700/80 text-slate-200 transition-colors cursor-pointer"
+          >
+            返回完整看盘终端
+          </button>
+
+          <div className="fixed top-6 right-6 z-50 flex items-start justify-end">
+            <Suspense fallback={null}>
+              <DesktopWidget onExitWebPreview={() => setWebWidgetPreview(false)} />
+            </Suspense>
+          </div>
         </div>
-      </div>
+      </AppErrorBoundary>
     );
   }
 
