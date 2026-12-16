@@ -51,6 +51,14 @@ body.widget-mode #root {
   background: #364766;
 }
 
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
 @keyframes flashUp {
   0% {
     background-color: rgba(244, 63, 94, 0.25);

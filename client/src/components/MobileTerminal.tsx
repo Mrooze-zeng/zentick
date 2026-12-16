@@ -4,6 +4,8 @@ import {
   ArrowUpCircle,
   BarChart3,
   CandlestickChart,
+  ChevronLeft,
+  ChevronRight,
   Layers,
   Pin,
   Plus,
@@ -94,6 +96,35 @@ export const MobileTerminal: React.FC = () => {
   const globalIndices = useMemo(() => indices.filter((i) => i.market !== 'CN'), [indices]);
   const colors = getTrendColors(colorScheme);
 
+  // Switchable stock list for chart & book tabs (watchlist + active index if viewing an index)
+  const switchableStocks = useMemo(() => {
+    if (selectedQuote && !watchlistSymbols.has(selectedQuote.symbol)) {
+      return [selectedQuote, ...watchlist];
+    }
+    return watchlist;
+  }, [watchlist, watchlistSymbols, selectedQuote]);
+
+  const activeChipRef = useRef<HTMLButtonElement | null>(null);
+  useEffect(() => {
+    if (tab === 'chart' || tab === 'book') {
+      activeChipRef.current?.scrollIntoView({
+        behavior: 'smooth',
+        inline: 'center',
+        block: 'nearest',
+      });
+    }
+  }, [selectedSymbol, tab]);
+
+  const handleStepStock = (delta: -1 | 1) => {
+    if (switchableStocks.length < 2) return;
+    const idx = switchableStocks.findIndex((q) => q.symbol === selectedSymbol);
+    const nextIdx =
+      idx < 0
+        ? 0
+        : (idx + delta + switchableStocks.length) % switchableStocks.length;
+    setSelectedSymbol(switchableStocks[nextIdx].symbol);
+  };
+
   const handlePickStock = (symbol: string) => {
     setSelectedSymbol(symbol);
     setTab('chart');
@@ -105,7 +136,10 @@ export const MobileTerminal: React.FC = () => {
     }
     setSearchOpen(false);
     setSearchQuery('');
-    handlePickStock(item.symbol);
+    setSelectedSymbol(item.symbol);
+    if (tab !== 'book') {
+      setTab('chart');
+    }
   };
 
   return (
@@ -176,6 +210,53 @@ export const MobileTerminal: React.FC = () => {
               <X className="w-3.5 h-3.5" />
             </button>
           </div>
+        </div>
+      )}
+
+      {/* Quick Stock Switcher Bar on Chart & Book Tabs */}
+      {(tab === 'chart' || tab === 'book') && switchableStocks.length > 0 && (
+        <div className="px-2 py-1.5 bg-[#0d121c] border-b border-slate-800/80 flex items-center gap-1 shrink-0">
+          <button
+            onClick={() => handleStepStock(-1)}
+            disabled={switchableStocks.length < 2}
+            aria-label="上一只股票"
+            className="w-6 h-7 shrink-0 rounded-md bg-[#121928] border border-slate-800 text-slate-300 flex items-center justify-center active:bg-slate-800 disabled:opacity-35"
+          >
+            <ChevronLeft className="w-3.5 h-3.5" />
+          </button>
+
+          <div className="flex-1 min-w-0 flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+            {switchableStocks.map((q) => {
+              const active = q.symbol === selectedSymbol;
+              const cls = getChangeTextClass(q.changePct, colorScheme);
+              return (
+                <button
+                  key={q.symbol}
+                  ref={active ? activeChipRef : null}
+                  onClick={() => setSelectedSymbol(q.symbol)}
+                  className={`shrink-0 px-2.5 py-1 rounded-md border text-[11px] flex items-center gap-1.5 tabular-nums transition-colors ${
+                    active
+                      ? 'bg-sky-500/20 border-sky-500/50 text-sky-200 font-semibold'
+                      : 'bg-[#121928] border-slate-800/90 text-slate-300 active:bg-slate-800'
+                  }`}
+                >
+                  <span className="max-w-[72px] truncate">{q.name}</span>
+                  <span className={`text-[10px] font-semibold ${cls}`}>
+                    {formatPct(q.changePct)}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+
+          <button
+            onClick={() => handleStepStock(1)}
+            disabled={switchableStocks.length < 2}
+            aria-label="下一只股票"
+            className="w-6 h-7 shrink-0 rounded-md bg-[#121928] border border-slate-800 text-slate-300 flex items-center justify-center active:bg-slate-800 disabled:opacity-35"
+          >
+            <ChevronRight className="w-3.5 h-3.5" />
+          </button>
         </div>
       )}
 
@@ -391,21 +472,51 @@ export const MobileTerminal: React.FC = () => {
         )}
 
         {tab === 'book' && (
-          <div className="flex-1 min-h-0 overflow-y-auto divide-y divide-slate-800/90">
-            <div className="[&>aside]:w-full [&>aside]:border-l-0">
-              <OrderBookPanel
-                quote={selectedQuote}
-                orderBook={orderBook}
-                ticks={ticks}
-                colorScheme={colorScheme}
-              />
-            </div>
-            <div className="[&>section]:h-auto">
-              <CapitalFlowPanel
-                capitalFlow={capitalFlow}
-                cnOverview={cnOverview}
-                colorScheme={colorScheme}
-              />
+          <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
+            {selectedQuote && (
+              <div className="px-3.5 py-2 bg-[#101520] border-b border-slate-800/90 flex items-center justify-between gap-2 shrink-0 tabular-nums">
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <span className="text-sm font-bold text-slate-100 truncate">
+                    {selectedQuote.name}
+                  </span>
+                  <span className="text-[11px] text-slate-400">{selectedQuote.symbol}</span>
+                </div>
+                <div className="flex items-baseline gap-1.5 shrink-0">
+                  <span
+                    className={`text-base font-bold ${getChangeTextClass(
+                      selectedQuote.changePct,
+                      colorScheme
+                    )}`}
+                  >
+                    {formatPrice(selectedQuote.price, selectedQuote.market)}
+                  </span>
+                  <span
+                    className={`text-xs font-semibold ${getChangeTextClass(
+                      selectedQuote.changePct,
+                      colorScheme
+                    )}`}
+                  >
+                    {formatPct(selectedQuote.changePct)}
+                  </span>
+                </div>
+              </div>
+            )}
+            <div className="flex-1 min-h-0 overflow-y-auto divide-y divide-slate-800/90">
+              <div className="[&>aside]:w-full [&>aside]:border-l-0">
+                <OrderBookPanel
+                  quote={selectedQuote}
+                  orderBook={orderBook}
+                  ticks={ticks}
+                  colorScheme={colorScheme}
+                />
+              </div>
+              <div className="[&>section]:h-auto">
+                <CapitalFlowPanel
+                  capitalFlow={capitalFlow}
+                  cnOverview={cnOverview}
+                  colorScheme={colorScheme}
+                />
+              </div>
             </div>
           </div>
         )}
