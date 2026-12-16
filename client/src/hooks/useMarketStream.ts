@@ -87,17 +87,26 @@ export function useMarketStream(selectedSymbol: string) {
 
   // Load detail whenever selectedSymbol changes
   useEffect(() => {
-    if (!tauriMode) return;
     let cancelled = false;
     async function loadDetail() {
       try {
-        await tauriInvoke('set_active_symbol', { symbol: selectedSymbol });
-        const data = await tauriInvoke<{
-          quote: Quote;
-          orderBook: OrderBook;
-          ticks: TradeTick[];
-          capitalFlow: CapitalFlow;
-        } | null>('get_stock_detail', { symbol: selectedSymbol });
+        if (tauriMode) {
+          await tauriInvoke('set_active_symbol', { symbol: selectedSymbol });
+          const data = await tauriInvoke<{
+            quote: Quote;
+            orderBook: OrderBook;
+            ticks: TradeTick[];
+            capitalFlow: CapitalFlow;
+          } | null>('get_stock_detail', { symbol: selectedSymbol });
+          if (!data || cancelled) return;
+          setQuotesMap((prev) => ({ ...prev, [data.quote.symbol]: data.quote }));
+          setOrderBook(data.orderBook);
+          setTicks(data.ticks);
+          setCapitalFlow(data.capitalFlow);
+          return;
+        }
+        const { getWebMarketEngine } = await import('../services/webMarketEngine');
+        const data = await getWebMarketEngine().getStockDetail(selectedSymbol);
         if (!data || cancelled) return;
         setQuotesMap((prev) => ({ ...prev, [data.quote.symbol]: data.quote }));
         setOrderBook(data.orderBook);
@@ -113,9 +122,55 @@ export function useMarketStream(selectedSymbol: string) {
     };
   }, [selectedSymbol, tauriMode]);
 
-  // Subscribe to native Rust Tauri market events
+  // Subscribe to native Rust Tauri market events OR browser PWA JSONP market engine
   useEffect(() => {
-    if (!tauriMode) return;
+    if (!tauriMode) {
+      let disposed = false;
+      let pollTimer: ReturnType<typeof setInterval> | null = null;
+      let tickTimer: ReturnType<typeof setInterval> | null = null;
+
+      async function bootWeb() {
+        const { getWebMarketEngine } = await import('../services/webMarketEngine');
+        if (disposed) return;
+        const engine = getWebMarketEngine();
+        setConnected(true);
+        const idxs = engine.getIndices();
+        const wl = engine.getWatchlist();
+        setIndices(idxs);
+        setWatchlist(wl);
+        setCnOverview(engine.getChinaOverview());
+        setStatus(engine.getStatus());
+
+        const initMap: Record<string, Quote> = {};
+        for (const q of [...idxs, ...wl]) initMap[q.symbol] = q;
+        setQuotesMap((prev) => ({ ...prev, ...initMap }));
+
+        const sync = async () => {
+          const { quotes, cnOverview: ov } = await engine.syncLiveQuotes();
+          if (disposed) return;
+          if (quotes.length > 0) mergeIncomingQuotes(quotes);
+          if (ov) setCnOverview(ov);
+          setStatus(engine.getStatus());
+        };
+        void sync();
+        pollTimer = setInterval(() => void sync(), 8000);
+        tickTimer = setInterval(() => {
+          if (disposed) return;
+          const step = engine.tickStep(selectedRef.current);
+          mergeIncomingQuotes(step.quotes);
+          if (step.orderBook) setOrderBook(step.orderBook);
+          if (step.capitalFlow) setCapitalFlow(step.capitalFlow);
+          if (step.tick) setTicks((prev) => [step.tick as TradeTick, ...prev].slice(0, 60));
+        }, 1500);
+      }
+
+      void bootWeb();
+      return () => {
+        disposed = true;
+        if (pollTimer) clearInterval(pollTimer);
+        if (tickTimer) clearInterval(tickTimer);
+      };
+    }
     let disposed = false;
     const unsubs: Array<() => void> = [];
 
@@ -180,8 +235,15 @@ export function useMarketStream(selectedSymbol: string) {
 
   const addStock = useCallback(
     async (stock: SearchResult) => {
-      if (!tauriMode) return null;
-      const wl = await tauriInvoke<Quote[]>('add_watchlist', { stock });
+      if (tauriMode) {
+        const wl = await tauriInvoke<Quote[]>('add_watchlist', { stock });
+        setWatchlist(wl);
+        const added = wl.find((q) => q.symbol === stock.symbol) || null;
+        if (added) setQuotesMap((prev) => ({ ...prev, [added.symbol]: added }));
+        return added;
+      }
+      const { getWebMarketEngine } = await import('../services/webMarketEngine');
+      const wl = await getWebMarketEngine().addStock(stock);
       setWatchlist(wl);
       const added = wl.find((q) => q.symbol === stock.symbol) || null;
       if (added) setQuotesMap((prev) => ({ ...prev, [added.symbol]: added }));
@@ -192,38 +254,53 @@ export function useMarketStream(selectedSymbol: string) {
 
   const removeStock = useCallback(
     async (symbol: string) => {
-      if (!tauriMode) return;
-      const wl = await tauriInvoke<Quote[]>('remove_watchlist', { symbol });
-      setWatchlist(wl);
+      if (tauriMode) {
+        const wl = await tauriInvoke<Quote[]>('remove_watchlist', { symbol });
+        setWatchlist(wl);
+        return;
+      }
+      const { getWebMarketEngine } = await import('../services/webMarketEngine');
+      setWatchlist(getWebMarketEngine().removeStock(symbol));
     },
     [tauriMode]
   );
 
   const togglePin = useCallback(
     async (symbol: string) => {
-      if (!tauriMode) return;
-      const wl = await tauriInvoke<Quote[]>('toggle_pin', { symbol });
-      setWatchlist(wl);
+      if (tauriMode) {
+        const wl = await tauriInvoke<Quote[]>('toggle_pin', { symbol });
+        setWatchlist(wl);
+        return;
+      }
+      const { getWebMarketEngine } = await import('../services/webMarketEngine');
+      setWatchlist(getWebMarketEngine().togglePin(symbol));
     },
     [tauriMode]
   );
 
   const searchStocks = useCallback(
     async (query: string): Promise<SearchResult[]> => {
-      if (!tauriMode || !query.trim()) return [];
-      return tauriInvoke<SearchResult[]>('search_stocks', { query });
+      if (!query.trim()) return [];
+      if (tauriMode) {
+        return tauriInvoke<SearchResult[]>('search_stocks', { query });
+      }
+      const { getWebMarketEngine } = await import('../services/webMarketEngine');
+      return getWebMarketEngine().searchStocks(query);
     },
     [tauriMode]
   );
 
   const fetchKlines = useCallback(
     async (symbol: string, interval: KlineInterval): Promise<{ bars: KlineBar[]; source: string }> => {
-      if (!tauriMode) return { bars: [], source: 'simulated' };
-      const res = await tauriInvoke<{ bars: KlineBar[]; source: string }>('get_klines', {
-        symbol,
-        interval,
-      });
-      return { bars: res.bars || [], source: res.source || 'simulated' };
+      if (tauriMode) {
+        const res = await tauriInvoke<{ bars: KlineBar[]; source: string }>('get_klines', {
+          symbol,
+          interval,
+        });
+        return { bars: res.bars || [], source: res.source || 'simulated' };
+      }
+      const { getWebMarketEngine } = await import('../services/webMarketEngine');
+      return getWebMarketEngine().fetchKlines(symbol, interval);
     },
     [tauriMode]
   );

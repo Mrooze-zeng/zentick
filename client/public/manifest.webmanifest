@@ -1,0 +1,25 @@
+{
+  "name": "ZenTick — 港美A股实时看盘",
+  "short_name": "ZenTick",
+  "description": "极简灵动的港股 · 美股 · A 股实时看盘终端（走势图、A股涨跌分布柱状图、买卖盘口、资金流向）",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#0b0e14",
+  "theme_color": "#0b0e14",
+  "icons": [
+    {
+      "src": "./apple-touch-icon.png",
+      "sizes": "180x180",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "./icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

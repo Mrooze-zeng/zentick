@@ -51,12 +51,16 @@
 
 ## 快速开始
 
-### 方式一：直接下载安装包（Windows / Android，推荐）
+### 方式一：iPhone / 手机无线使用（GitHub Pages PWA，免数据线、永不过期）
+- 在 iPhone **Safari** 直接打开：**https://mrooze-zeng.github.io/zentick/**
+- 点击底部 **分享 → 添加到主屏幕**，桌面即刻生成带 ZenTick 图标的全屏独立看盘 App（支持港/美/A 股实时行情、分时/K线、A 股涨跌柱状图、盘口与资金流、自选股本地持久化）。
+
+### 方式二：直接下载安装包（Windows / Android / iOS）
 前往 **[Releases](https://github.com/Mrooze-zeng/zentick/releases/latest)** 下载：
 - `ZenTick-Portable-x.x.x-win-x64.exe`：Windows 单文件绿色免安装版，双击即用
 - `ZenTick-Setup-x.x.x-win-x64.exe`：Windows 标准安装程序
 - `ZenTick-x.x.x-android-arm64.apk`：Android 手机端安装包（已签名，支持竖屏四栏看盘）
-- **iOS**：可在 GitHub Actions 中手动触发 `Build ZenTick iOS` 工作流构建（真机安装需 Apple 开发者证书签名）
+- `ZenTick-x.x.x-ios-unsigned.ipa`：iOS 未签名真机包（可用 Sideloadly / AltStore / 个人 UDID 证书安装）
 
 ### 方式二：本地源码开发与打包
 
