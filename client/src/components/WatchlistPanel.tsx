@@ -2,11 +2,13 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { Pin, Plus, Search, Star, Trash2, X } from 'lucide-react';
 import { ColorScheme, Quote, SearchResult } from '../types';
 import { formatPct, formatPrice, getChangeTextClass, getTrendColors } from '../utils/format';
+import { Sparkline } from './Sparkline';
 
 interface WatchlistPanelProps {
   watchlist: Quote[];
   selectedSymbol: string;
   priceDirections: Record<string, 'up' | 'down' | null>;
+  sparklines?: Record<string, number[]>;
   colorScheme: ColorScheme;
   onSelect: (symbol: string) => void;
   onRemove: (symbol: string) => void;
@@ -21,6 +23,7 @@ export const WatchlistPanel: React.FC<WatchlistPanelProps> = React.memo(({
   watchlist,
   selectedSymbol,
   priceDirections,
+  sparklines,
   colorScheme,
   onSelect,
   onRemove,
@@ -62,7 +65,7 @@ export const WatchlistPanel: React.FC<WatchlistPanelProps> = React.memo(({
   const colors = getTrendColors(colorScheme);
 
   return (
-    <aside className="w-60 xl:w-64 shrink-0 bg-[#101520] border-r border-slate-800/90 flex flex-col min-h-0 select-none">
+    <aside className="w-[288px] xl:w-[310px] shrink-0 bg-[#101520] border-r border-slate-800/90 flex flex-col min-h-0 select-none">
       {/* Header & Market Tabs */}
       <div className="px-3 pt-2.5 pb-2 border-b border-slate-800/80">
         <div className="flex items-center justify-between mb-2">
@@ -257,7 +260,14 @@ export const WatchlistPanel: React.FC<WatchlistPanelProps> = React.memo(({
               </div>
 
               <div className="flex items-center gap-2 shrink-0">
-                <div className="text-right">
+                <Sparkline
+                  quote={q}
+                  points={sparklines?.[q.symbol]}
+                  colorScheme={colorScheme}
+                  width={50}
+                  height={22}
+                />
+                <div className="text-right min-w-[52px]">
                   <div className={`text-xs font-semibold tabular-nums ${changeTextCls}`}>
                     {formatPrice(q.price, q.market)}
                   </div>

@@ -17,6 +17,7 @@ import {
 import { useAppUpdater } from '../hooks/useAppUpdater';
 import { useColorScheme } from '../hooks/useColorScheme';
 import { useMarketStream } from '../hooks/useMarketStream';
+import { useSparklines } from '../hooks/useSparklines';
 import { SearchResult } from '../types';
 import {
   formatAmount,
@@ -31,6 +32,7 @@ import { CapitalFlowPanel } from './CapitalFlowPanel';
 import { ChartPanel } from './ChartPanel';
 import { ChinaOverviewChart } from './ChinaOverviewChart';
 import { OrderBookPanel } from './OrderBookPanel';
+import { Sparkline } from './Sparkline';
 
 type MobileTab = 'watchlist' | 'chart' | 'book' | 'market';
 
@@ -61,6 +63,8 @@ export const MobileTerminal: React.FC = () => {
     searchStocks,
     fetchKlines,
   } = useMarketStream(selectedSymbol);
+
+  const sparklines = useSparklines(watchlist, fetchKlines, tab === 'watchlist');
 
   useEffect(() => {
     if (initializedRef.current || watchlist.length === 0) return;
@@ -357,8 +361,15 @@ export const MobileTerminal: React.FC = () => {
                       </div>
                     </div>
 
-                    <div className="flex items-center gap-2.5 shrink-0 tabular-nums">
-                      <div className="text-right">
+                    <div className="flex items-center gap-2 shrink-0 tabular-nums">
+                      <Sparkline
+                        quote={q}
+                        points={sparklines[q.symbol]}
+                        colorScheme={colorScheme}
+                        width={54}
+                        height={24}
+                      />
+                      <div className="text-right min-w-[54px]">
                         <div className={`text-sm font-bold ${cls}`}>
                           {formatPrice(q.price, q.market)}
                         </div>

@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useAppUpdater } from '../hooks/useAppUpdater';
 import { useColorScheme } from '../hooks/useColorScheme';
 import { useMarketStream } from '../hooks/useMarketStream';
+import { useSparklines } from '../hooks/useSparklines';
 import { desktopBridge } from '../services/desktopBridge';
 import { SearchResult } from '../types';
 import { CapitalFlowPanel } from './CapitalFlowPanel';
@@ -39,6 +40,8 @@ export const FullTerminal: React.FC<{ onOpenWebWidgetPreview: () => void }> = ({
     searchStocks,
     fetchKlines,
   } = useMarketStream(selectedSymbol);
+
+  const sparklines = useSparklines(watchlist, fetchKlines, true);
 
   useEffect(() => {
     if (initializedSelectionRef.current || watchlist.length === 0) return;
@@ -103,6 +106,7 @@ export const FullTerminal: React.FC<{ onOpenWebWidgetPreview: () => void }> = ({
           watchlist={watchlist}
           selectedSymbol={selectedSymbol}
           priceDirections={priceDirections}
+          sparklines={sparklines}
           colorScheme={colorScheme}
           onSelect={setSelectedSymbol}
           onRemove={handleRemoveStock}

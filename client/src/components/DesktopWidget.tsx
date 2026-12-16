@@ -14,9 +14,11 @@ import {
   X,
 } from 'lucide-react';
 import { ChinaOverviewChart } from './ChinaOverviewChart';
+import { Sparkline } from './Sparkline';
 import { useAppUpdater } from '../hooks/useAppUpdater';
 import { useColorScheme } from '../hooks/useColorScheme';
 import { useMarketStream } from '../hooks/useMarketStream';
+import { useSparklines } from '../hooks/useSparklines';
 import { desktopBridge } from '../services/desktopBridge';
 import { KlineBar, KlineInterval, SearchResult } from '../types';
 import {
@@ -105,6 +107,8 @@ export const DesktopWidget: React.FC<DesktopWidgetProps> = ({ onExitWebPreview }
     searchStocks,
     fetchKlines,
   } = useMarketStream(selectedSymbol);
+
+  const sparklines = useSparklines(watchlist, fetchKlines, expanded);
 
   useEffect(() => {
     const q = searchQuery.trim();
@@ -1099,7 +1103,14 @@ export const DesktopWidget: React.FC<DesktopWidgetProps> = ({ onExitWebPreview }
                   <span className="text-[10px] text-slate-500 tabular-nums shrink-0">{q.code}</span>
                 </div>
                 <div className="flex items-center gap-2 tabular-nums shrink-0">
-                  <span className={`text-[11px] font-semibold ${cls}`}>
+                  <Sparkline
+                    quote={q}
+                    points={sparklines[q.symbol]}
+                    colorScheme={colorScheme}
+                    width={44}
+                    height={18}
+                  />
+                  <span className={`text-[11px] font-semibold min-w-[46px] text-right ${cls}`}>
                     {formatPrice(q.price, q.market)}
                   </span>
                   <span className={`text-[10px] font-semibold w-12 text-right ${cls}`}>
