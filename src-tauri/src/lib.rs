@@ -10,6 +10,10 @@ use std::sync::Arc;
 use std::time::Duration;
 
 #[cfg(desktop)]
+use std::fs;
+#[cfg(desktop)]
+use std::path::{Path, PathBuf};
+#[cfg(desktop)]
 use std::sync::atomic::{AtomicBool, Ordering};
 #[cfg(desktop)]
 use std::sync::Mutex;
@@ -39,6 +43,97 @@ const EXPANDED_W: f64 = 416.0;
 const EXPANDED_H: f64 = 700.0;
 
 #[cfg(desktop)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+struct SavedWidgetPos {
+    x: f64,
+    y: f64,
+}
+
+#[cfg(desktop)]
+fn load_widget_pos(path: &Path) -> Option<(f64, f64)> {
+    let text = fs::read_to_string(path).ok()?;
+    let saved: SavedWidgetPos = serde_json::from_str(&text).ok()?;
+    if saved.x.is_finite() && saved.y.is_finite() {
+        Some((saved.x, saved.y))
+    } else {
+        None
+    }
+}
+
+#[cfg(desktop)]
+fn save_widget_pos(path: &Path, x: f64, y: f64) {
+    if !x.is_finite() || !y.is_finite() {
+        return;
+    }
+    if let Some(parent) = path.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    let payload = SavedWidgetPos { x, y };
+    if let Ok(text) = serde_json::to_string(&payload) {
+        let tmp = path.with_extension("json.tmp");
+        if fs::write(&tmp, &text).is_ok() {
+            if fs::rename(&tmp, path).is_err() {
+                let _ = fs::write(path, &text);
+                let _ = fs::remove_file(&tmp);
+            }
+        } else {
+            let _ = fs::write(path, &text);
+        }
+    }
+}
+
+#[cfg(desktop)]
+fn resolve_initial_widget_pos(app: &tauri::App, saved: Option<(f64, f64)>) -> (f64, f64) {
+    let monitors: Vec<(f64, f64, f64, f64)> = app
+        .available_monitors()
+        .unwrap_or_default()
+        .into_iter()
+        .map(|m| {
+            let s = m.scale_factor();
+            let wa = m.work_area();
+            (
+                wa.position.x as f64 / s,
+                wa.position.y as f64 / s,
+                wa.size.width as f64 / s,
+                wa.size.height as f64 / s,
+            )
+        })
+        .collect();
+
+    if let Some((sx, sy)) = saved {
+        // Check if saved capsule position falls on any currently connected monitor
+        for &(wa_x, wa_y, wa_w, wa_h) in &monitors {
+            let cx = sx + COLLAPSED_W / 2.0;
+            let cy = sy + COLLAPSED_H / 2.0;
+            if cx >= wa_x && cx <= wa_x + wa_w && cy >= wa_y && cy <= wa_y + wa_h {
+                let clamped_x = sx.clamp(wa_x + 8.0, (wa_x + wa_w - COLLAPSED_W - 8.0).max(wa_x + 8.0));
+                let clamped_y = sy.clamp(wa_y + 8.0, (wa_y + wa_h - COLLAPSED_H - 8.0).max(wa_y + 8.0));
+                return (clamped_x, clamped_y);
+            }
+        }
+    }
+
+    // Fallback to top-right corner of primary monitor (or clamp saved pos onto primary if disconnected)
+    if let Some(m) = app.primary_monitor().ok().flatten() {
+        let scale = m.scale_factor();
+        let wa = m.work_area();
+        let wa_x = wa.position.x as f64 / scale;
+        let wa_y = wa.position.y as f64 / scale;
+        let wa_w = wa.size.width as f64 / scale;
+        let wa_h = wa.size.height as f64 / scale;
+        if let Some((sx, sy)) = saved {
+            return (
+                sx.clamp(wa_x + 8.0, (wa_x + wa_w - COLLAPSED_W - 8.0).max(wa_x + 8.0)),
+                sy.clamp(wa_y + 8.0, (wa_y + wa_h - COLLAPSED_H - 8.0).max(wa_y + 8.0)),
+            );
+        }
+        return (wa_x + wa_w - COLLAPSED_W - 24.0, wa_y + 24.0);
+    }
+
+    saved.unwrap_or((1000.0, 24.0))
+}
+
+#[cfg(desktop)]
 struct WidgetCtrl {
     expanded: bool,
     locked: bool,
@@ -47,19 +142,25 @@ struct WidgetCtrl {
     last_resize: Instant,
     saved_collapsed_pos: Option<(f64, f64)>,
     last_expanded_pos: Option<(f64, f64)>,
+    pos_path: PathBuf,
+    pos_dirty: bool,
+    last_move: Instant,
 }
 
 #[cfg(desktop)]
-impl Default for WidgetCtrl {
-    fn default() -> Self {
+impl WidgetCtrl {
+    fn new(pos_path: PathBuf, initial_pos: (f64, f64)) -> Self {
         Self {
             expanded: false,
             locked: false,
             collapsing: false,
             origin: "top right".into(),
             last_resize: Instant::now() - Duration::from_secs(5),
-            saved_collapsed_pos: None,
+            saved_collapsed_pos: Some(initial_pos),
             last_expanded_pos: None,
+            pos_path,
+            pos_dirty: false,
+            last_move: Instant::now() - Duration::from_secs(5),
         }
     }
 }
@@ -186,6 +287,10 @@ fn resize_widget_anchored(app: &AppHandle, expanded: bool) {
 
     if expanded {
         ctrl.last_expanded_pos = Some((next_x, next_y));
+    } else {
+        ctrl.saved_collapsed_pos = Some((next_x, next_y));
+        ctrl.pos_dirty = false;
+        save_widget_pos(&ctrl.pos_path, next_x, next_y);
     }
     ctrl.expanded = expanded;
     ctrl.last_resize = Instant::now();
@@ -491,15 +596,19 @@ pub fn run() {
             let market = Arc::new(MarketService::new(prefs_path));
 
             #[cfg(desktop)]
-            {
-                let widget_ctrl = Arc::new(Mutex::new(WidgetCtrl::default()));
+            let (start_x, start_y) = {
+                let pos_path = prefs_dir.join(".widget-pos.json");
+                let saved = load_widget_pos(&pos_path);
+                let initial_pos = resolve_initial_widget_pos(app, saved);
+                let widget_ctrl = Arc::new(Mutex::new(WidgetCtrl::new(pos_path, initial_pos)));
                 let is_quitting = Arc::new(AtomicBool::new(false));
                 app.manage(AppState {
                     market: market.clone(),
                     widget_ctrl,
                     is_quitting,
                 });
-            }
+                initial_pos
+            };
 
             #[cfg(mobile)]
             {
@@ -520,19 +629,6 @@ pub fn run() {
             #[cfg(desktop)]
             {
                 let force_full = std::env::args().any(|a| a == "--full");
-                let (start_x, start_y) = app
-                    .primary_monitor()
-                    .ok()
-                    .flatten()
-                    .map(|m| {
-                        let scale = m.scale_factor();
-                        let wa = m.work_area();
-                        let wa_x = wa.position.x as f64 / scale;
-                        let wa_y = wa.position.y as f64 / scale;
-                        let wa_w = wa.size.width as f64 / scale;
-                        (wa_x + wa_w - COLLAPSED_W - 24.0, wa_y + 24.0)
-                    })
-                    .unwrap_or((1000.0, 24.0));
 
                 let is_wsl = std::env::var("WSL_DISTRO_NAME").is_ok();
                 let widget_win = WebviewWindowBuilder::new(
@@ -554,8 +650,8 @@ pub fn run() {
                 .build()?;
 
                 let app_for_widget = app.handle().clone();
-                widget_win.on_window_event(move |event| {
-                    if let WindowEvent::CloseRequested { api, .. } = event {
+                widget_win.on_window_event(move |event| match event {
+                    WindowEvent::CloseRequested { api, .. } => {
                         let quitting = app_for_widget
                             .try_state::<AppState>()
                             .map(|s| s.is_quitting.load(Ordering::Relaxed))
@@ -567,6 +663,35 @@ pub fn run() {
                             }
                         }
                     }
+                    WindowEvent::Moved(phys_pos) => {
+                        let Some(st) = app_for_widget.try_state::<AppState>() else {
+                            return;
+                        };
+                        let Some(w) = app_for_widget.get_webview_window("widget") else {
+                            return;
+                        };
+                        let scale = w.scale_factor().unwrap_or(1.0);
+                        let lx = phys_pos.x as f64 / scale;
+                        let ly = phys_pos.y as f64 / scale;
+                        let mut ctrl = st.widget_ctrl.lock().unwrap();
+                        if ctrl.collapsing || ctrl.last_resize.elapsed() < Duration::from_millis(350) {
+                            return;
+                        }
+                        if !ctrl.expanded {
+                            ctrl.saved_collapsed_pos = Some((lx, ly));
+                            ctrl.pos_dirty = true;
+                            ctrl.last_move = Instant::now();
+                        } else if let (Some((sx, sy)), Some((ex, ey))) =
+                            (ctrl.saved_collapsed_pos, ctrl.last_expanded_pos)
+                        {
+                            let shifted = (sx + (lx - ex), sy + (ly - ey));
+                            ctrl.saved_collapsed_pos = Some(shifted);
+                            ctrl.last_expanded_pos = Some((lx, ly));
+                            ctrl.pos_dirty = true;
+                            ctrl.last_move = Instant::now();
+                        }
+                    }
+                    _ => {}
                 });
 
                 let main_win = WebviewWindowBuilder::new(
@@ -624,6 +749,12 @@ pub fn run() {
                         }
                         "quit" => {
                             if let Some(st) = app.try_state::<AppState>() {
+                                let mut ctrl = st.widget_ctrl.lock().unwrap();
+                                if let Some((x, y)) = ctrl.saved_collapsed_pos {
+                                    save_widget_pos(&ctrl.pos_path, x, y);
+                                    ctrl.pos_dirty = false;
+                                }
+                                drop(ctrl);
                                 st.is_quitting.store(true, Ordering::Relaxed);
                             }
                             app.exit(0);
@@ -667,7 +798,13 @@ pub fn run() {
 
                         let (expanded, locked, collapsing, last_resize) = {
                             let st = handle_hover.state::<AppState>();
-                            let c = st.widget_ctrl.lock().unwrap();
+                            let mut c = st.widget_ctrl.lock().unwrap();
+                            if c.pos_dirty && c.last_move.elapsed() >= Duration::from_millis(400) {
+                                if let Some((x, y)) = c.saved_collapsed_pos {
+                                    save_widget_pos(&c.pos_path, x, y);
+                                }
+                                c.pos_dirty = false;
+                            }
                             (c.expanded, c.locked, c.collapsing, c.last_resize)
                         };
                         if collapsing || last_resize.elapsed() < Duration::from_millis(320) {
