@@ -26,14 +26,20 @@ export const ChinaOverviewChart: React.FC<ChinaOverviewChartProps> = React.memo(
     if (!overview) {
       return { maxCount: 1, total: 1, upPct: 50, flatPct: 0, downPct: 50 };
     }
-    const maxC = Math.max(1, ...overview.buckets.map((b) => b.count));
-    const tot = Math.max(1, overview.upCount + overview.flatCount + overview.downCount);
+    const safeCounts = overview.buckets.map((b) =>
+      Number.isFinite(b.count) && b.count >= 0 ? b.count : 0
+    );
+    const maxC = Math.max(1, ...safeCounts);
+    const up = Number.isFinite(overview.upCount) ? overview.upCount : 0;
+    const flat = Number.isFinite(overview.flatCount) ? overview.flatCount : 0;
+    const down = Number.isFinite(overview.downCount) ? overview.downCount : 0;
+    const tot = Math.max(1, up + flat + down);
     return {
       maxCount: maxC,
       total: tot,
-      upPct: (overview.upCount / tot) * 100,
-      flatPct: (overview.flatCount / tot) * 100,
-      downPct: (overview.downCount / tot) * 100,
+      upPct: (up / tot) * 100,
+      flatPct: (flat / tot) * 100,
+      downPct: (down / tot) * 100,
     };
   }, [overview]);
 

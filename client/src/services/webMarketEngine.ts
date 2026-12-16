@@ -442,8 +442,18 @@ export class WebMarketEngine {
     }
 
     const ov = await this.fetchLiveChinaOverview();
-    if (ov) this.cnOverview = ov;
-    return { quotes: updated, cnOverview: ov };
+    if (ov) {
+      this.cnOverview = ov;
+    } else if (!this.cnOverview || this.cnOverview.source === 'simulated') {
+      const sh = this.quotes.get('000001.SH');
+      const sz = this.quotes.get('399001.SZ');
+      const avg = ((sh?.changePct || 0) + (sz?.changePct || 0)) / 2;
+      const turnover = (sh?.turnover || 0) + (sz?.turnover || 0) || 1.3e12;
+      const flat = 165;
+      const up = Math.round((5120 - flat) * Math.max(0.2, Math.min(0.82, 0.5 + avg * 0.16)));
+      this.cnOverview = buildChinaOverview(up, flat, 5120 - flat - up, turnover, avg, 'simulated');
+    }
+    return { quotes: updated, cnOverview: this.cnOverview };
   }
 
   private async fetchLiveQuote(meta: StockMeta): Promise<Quote | null> {
@@ -485,17 +495,26 @@ export class WebMarketEngine {
   }
 
   private async fetchLiveChinaOverview(): Promise<ChinaMarketOverview | null> {
+    const toNum = (v: unknown): number => {
+      if (typeof v === 'number' && Number.isFinite(v)) return v;
+      if (typeof v === 'string' && v.trim() !== '' && v.trim() !== '-') {
+        const n = Number(v);
+        return Number.isFinite(n) ? n : 0;
+      }
+      return 0;
+    };
+
     const [sh, sz] = await Promise.all([
-      fetchJsonp<{ data?: Record<string, number> }>('https://push2.eastmoney.com/api/qt/stock/get?secid=1.000001&fields=f48,f104,f105,f106,f170'),
-      fetchJsonp<{ data?: Record<string, number> }>('https://push2.eastmoney.com/api/qt/stock/get?secid=0.399001&fields=f48,f104,f105,f106,f170'),
+      fetchJsonp<{ data?: Record<string, number | string> }>('https://push2.eastmoney.com/api/qt/stock/get?secid=1.000001&fields=f48,f104,f105,f106,f170'),
+      fetchJsonp<{ data?: Record<string, number | string> }>('https://push2.eastmoney.com/api/qt/stock/get?secid=0.399001&fields=f48,f104,f105,f106,f170'),
     ]);
     if (!sh?.data || !sz?.data) return null;
-    const up = (sh.data.f104 || 0) + (sz.data.f104 || 0);
-    const down = (sh.data.f105 || 0) + (sz.data.f105 || 0);
-    const flat = (sh.data.f106 || 0) + (sz.data.f106 || 0);
-    if (up + down + flat < 100) return null;
-    const turnover = (sh.data.f48 || 0) + (sz.data.f48 || 0);
-    const avgPct = ((sh.data.f170 || 0) + (sz.data.f170 || 0)) / 200;
+    const up = Math.round(toNum(sh.data.f104) + toNum(sz.data.f104));
+    const down = Math.round(toNum(sh.data.f105) + toNum(sz.data.f105));
+    const flat = Math.round(toNum(sh.data.f106) + toNum(sz.data.f106));
+    if (!Number.isFinite(up + down + flat) || up + down + flat < 100) return null;
+    const turnover = toNum(sh.data.f48) + toNum(sz.data.f48);
+    const avgPct = (toNum(sh.data.f170) + toNum(sz.data.f170)) / 200;
     return buildChinaOverview(up, flat, down, turnover, avgPct, 'eastmoney');
   }
 
