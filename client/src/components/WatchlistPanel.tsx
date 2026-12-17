@@ -257,6 +257,9 @@ export const WatchlistPanel: React.FC<WatchlistPanelProps> = React.memo(({
                     {q.market === 'CN' ? 'A' : q.market}
                   </span>
                   <span className="text-[11px] text-slate-400 tabular-nums">{q.code}</span>
+                  {q.source === 'simulated' && (
+                    <span className="text-[9px] text-amber-400">模拟</span>
+                  )}
                 </div>
               </div>
 

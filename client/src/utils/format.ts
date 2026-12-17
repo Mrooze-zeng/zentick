@@ -81,6 +81,8 @@ export function getSourceLabel(source: string): string {
   switch (source) {
     case 'eastmoney':
       return '东方财富';
+    case 'tencent':
+      return '腾讯行情';
     case 'yahoo':
       return 'Yahoo';
     case 'live':

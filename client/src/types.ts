@@ -1,5 +1,5 @@
 export type MarketType = 'CN' | 'HK' | 'US';
-export type QuoteSource = 'eastmoney' | 'yahoo' | 'simulated';
+export type QuoteSource = 'eastmoney' | 'tencent' | 'yahoo' | 'simulated';
 export type KlineInterval = 'intraday' | '1m' | '5m' | '15m' | '1h' | '1D' | '1W';
 export type ColorScheme = 'cn' | 'us'; // cn = Red Up / Green Down, us = Green Up / Red Down
 

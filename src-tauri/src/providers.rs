@@ -40,7 +40,47 @@ impl PublicProviders {
         if let Some(q) = self.fetch_eastmoney_quote(meta).await {
             return Some(q);
         }
+        if let Some(q) = self.fetch_tencent_quote(meta).await {
+            return Some(q);
+        }
         self.fetch_yahoo_quote(meta).await
+    }
+
+    async fn fetch_tencent_quote(&self, meta: &StockMeta) -> Option<Quote> {
+        let code = match meta.market {
+            MarketType::HK => format!("hk{:0>5}", meta.code),
+            MarketType::CN => {
+                let prefix = if meta.symbol.ends_with(".SH") || meta.code.starts_with('5') || meta.code.starts_with('6') || meta.code.starts_with('9') { "sh" } else { "sz" };
+                format!("{}{}", prefix, meta.code)
+            }
+            MarketType::US => format!("us{}", meta.code),
+        };
+        let url = format!("https://qt.gtimg.cn/q={}", urlencoding::encode(&code));
+        let response = self.client.get(&url).send().await.ok()?;
+        if !response.status().is_success() { return None; }
+        let body = response.text().await.ok()?;
+        let payload = body.split_once('=')?.1.trim().trim_matches(';').trim_matches('"');
+        let fields: Vec<&str> = payload.split('~').collect();
+        let number = |index: usize| fields.get(index)?.parse::<f64>().ok().filter(|v| v.is_finite());
+        let price = number(3)?;
+        if price <= 0.0 { return None; }
+        let prev_close = number(4).filter(|v| *v > 0.0).unwrap_or(price);
+        let open = number(5).filter(|v| *v > 0.0).unwrap_or(prev_close);
+        let high = number(33).filter(|v| *v > 0.0).unwrap_or(price.max(open));
+        let low = number(34).filter(|v| *v > 0.0).unwrap_or(price.min(open));
+        let change = number(31).unwrap_or(price - prev_close);
+        let change_pct = number(32).unwrap_or_else(|| if prev_close > 0.0 { change / prev_close * 100.0 } else { 0.0 });
+        let volume = number(6).unwrap_or(0.0).max(0.0) as u64;
+        Some(Quote {
+            symbol: meta.symbol.clone(), code: meta.code.clone(), name: meta.name.clone(),
+            en_name: meta.en_name.clone(), market: meta.market, currency: meta.currency.clone(),
+            is_index: if meta.is_index { Some(true) } else { None }, pinned: None,
+            price, prev_close, open, high, low, change, change_pct, volume,
+            turnover: number(37).unwrap_or(0.0) * 10_000.0,
+            amplitude: if prev_close > 0.0 { (high - low) / prev_close * 100.0 } else { 0.0 },
+            turnover_rate: 0.0, pe_ratio: 0.0, market_cap: 0.0,
+            source: "tencent".into(), updated_at: Utc::now().timestamp_millis(),
+        })
     }
 
     async fn fetch_eastmoney_quote(&self, meta: &StockMeta) -> Option<Quote> {

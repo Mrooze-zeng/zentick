@@ -44,6 +44,7 @@ const DEFAULT_STOCKS: StockMeta[] = [
   { symbol: '01810.HK', code: '01810', name: '小米集团-W', enName: 'Xiaomi', market: 'HK', currency: 'HKD', secid: '116.01810', yahooSymbol: '1810.HK', basePrice: 31.25, lotSize: 200 },
   { symbol: '00981.HK', code: '00981', name: '中芯国际', enName: 'SMIC', market: 'HK', currency: 'HKD', secid: '116.00981', yahooSymbol: '0981.HK', basePrice: 28.9, lotSize: 500 },
   { symbol: '01211.HK', code: '01211', name: '比亚迪股份', enName: 'BYD', market: 'HK', currency: 'HKD', secid: '116.01211', yahooSymbol: '1211.HK', basePrice: 274.4, lotSize: 500 },
+  { symbol: '00625.HK', code: '00625', name: '希音-W', enName: 'SHEIN', market: 'HK', currency: 'HKD', secid: '116.00625', yahooSymbol: '625.HK', basePrice: 32.82, lotSize: 100 },
   { symbol: 'NVDA.US', code: 'NVDA', name: '英伟达', enName: 'NVIDIA', market: 'US', currency: 'USD', secid: '105.NVDA', yahooSymbol: 'NVDA', basePrice: 138.6, lotSize: 1 },
   { symbol: 'AAPL.US', code: 'AAPL', name: '苹果', enName: 'Apple', market: 'US', currency: 'USD', secid: '105.AAPL', yahooSymbol: 'AAPL', basePrice: 248.1, lotSize: 1 },
   { symbol: 'TSLA.US', code: 'TSLA', name: '特斯拉', enName: 'Tesla', market: 'US', currency: 'USD', secid: '105.TSLA', yahooSymbol: 'TSLA', basePrice: 424.8, lotSize: 1 },
@@ -471,7 +472,7 @@ export class WebMarketEngine {
     const url = `https://push2.eastmoney.com/api/qt/stock/get?secid=${encodeURIComponent(meta.secid)}&fields=f43,f44,f45,f46,f47,f48,f58,f59,f60,f116,f162,f168,f169,f170,f171`;
     const json = await fetchJsonp<{ data?: Record<string, number | string> }>(url);
     const d = json?.data;
-    if (!d || typeof d.f43 !== 'number' || d.f43 <= 0) return null;
+    if (!d || typeof d.f43 !== 'number' || d.f43 <= 0) return this.fetchTencentQuote(meta);
     const scale = Math.pow(10, typeof d.f59 === 'number' && d.f59 >= 0 && d.f59 <= 4 ? d.f59 : 2);
     const price = d.f43 / scale;
     const prevClose = typeof d.f60 === 'number' && d.f60 > 0 ? d.f60 / scale : price;
@@ -503,6 +504,45 @@ export class WebMarketEngine {
       updatedAt: Date.now(),
     };
     return this.ensureState(meta, q);
+  }
+
+  private async fetchTencentQuote(meta: StockMeta): Promise<Quote | null> {
+    const code = meta.market === 'HK'
+      ? `hk${meta.code.padStart(5, '0')}`
+      : meta.market === 'CN'
+        ? `${meta.symbol.endsWith('.SH') || /^[569]/.test(meta.code) ? 'sh' : 'sz'}${meta.code}`
+        : `us${meta.code}`;
+    try {
+      const response = await fetch(`https://qt.gtimg.cn/q=${encodeURIComponent(code)}`);
+      if (!response.ok) return null;
+      const text = await response.text();
+      const payload = text.split('=')[1]?.trim().replace(/^"|";?$/g, '');
+      if (!payload) return null;
+      const fields = payload.split('~');
+      const num = (index: number, fallback = 0) => {
+        const value = Number(fields[index]);
+        return Number.isFinite(value) ? value : fallback;
+      };
+      const price = num(3);
+      if (price <= 0) return null;
+      const prevClose = num(4, price) || price;
+      const open = num(5, prevClose) || prevClose;
+      const high = num(33, Math.max(price, open)) || Math.max(price, open);
+      const low = num(34, Math.min(price, open)) || Math.min(price, open);
+      const change = num(31, price - prevClose);
+      const q: Quote = {
+        symbol: meta.symbol, code: meta.code, name: meta.name, enName: meta.enName,
+        market: meta.market, currency: meta.currency, isIndex: meta.isIndex,
+        price, prevClose, open, high, low, change,
+        changePct: num(32, prevClose > 0 ? change / prevClose * 100 : 0),
+        volume: Math.max(0, Math.floor(num(6))), turnover: Math.max(0, num(37) * 10_000),
+        amplitude: prevClose > 0 ? (high - low) / prevClose * 100 : 0,
+        turnoverRate: 0, peRatio: 0, marketCap: 0, source: 'tencent', updatedAt: Date.now(),
+      };
+      return this.ensureState(meta, q);
+    } catch {
+      return null;
+    }
   }
 
   private async fetchLiveChinaOverview(): Promise<ChinaMarketOverview | null> {

@@ -67,6 +67,8 @@ pub fn extra_searchable_stocks() -> Vec<StockMeta> {
         mk("02015.HK", "02015", "理想汽车-W", "Li Auto", MarketType::HK, "HKD", "116.02015", "2015.HK", 92.8, 100, false),
         mk("00388.HK", "00388", "香港交易所", "HKEX", MarketType::HK, "HKD", "116.00388", "0388.HK", 302.6, 100, false),
         mk("00005.HK", "00005", "汇丰控股", "HSBC Holdings", MarketType::HK, "HKD", "116.00005", "0005.HK", 74.9, 400, false),
+        // Curated listing metadata avoids losing the exchange identifier returned by search.
+        mk("00625.HK", "00625", "希音-W", "SHEIN", MarketType::HK, "HKD", "116.00625", "625.HK", 32.82, 100, false),
         mk("AMD.US", "AMD", "超威半导体", "AMD", MarketType::US, "USD", "105.AMD", "AMD", 126.4, 1, false),
         mk("AVGO.US", "AVGO", "博通", "Broadcom", MarketType::US, "USD", "105.AVGO", "AVGO", 224.8, 1, false),
         mk("BABA.US", "BABA", "阿里巴巴", "Alibaba ADR", MarketType::US, "USD", "106.BABA", "BABA", 89.2, 1, false),

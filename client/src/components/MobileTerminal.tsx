@@ -357,6 +357,7 @@ export const MobileTerminal: React.FC = () => {
                             {q.market}
                           </span>
                           <span className="text-xs text-slate-400 tabular-nums">{q.code}</span>
+                          {q.source === 'simulated' && <span className="text-[9px] text-amber-400">模拟</span>}
                         </div>
                       </div>
                     </div>
