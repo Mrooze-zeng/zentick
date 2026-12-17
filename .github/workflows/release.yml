@@ -110,7 +110,19 @@ jobs:
         run: npx tauri android init --ci
 
       - name: Build Android APK (arm64-v8a)
-        run: npx tauri android build --apk --target aarch64
+        run: |
+          for attempt in 1 2 3; do
+            if npx tauri android build --apk --target aarch64; then
+              exit 0
+            fi
+            if [ "$attempt" -eq 3 ]; then
+              echo "Android build failed after $attempt attempts."
+              exit 1
+            fi
+            delay=$((attempt * 30))
+            echo "Android build attempt $attempt failed; retrying in ${delay}s."
+            sleep "$delay"
+          done
 
       - name: Sign & package installable Android APK
         run: |
