@@ -1,4 +1,5 @@
 import React, { useId, useMemo } from 'react';
+import { isMarketPreOpen } from '../hooks/useSparklines';
 import { ColorScheme, Quote } from '../types';
 import { getTrendColors } from '../utils/format';
 
@@ -61,12 +62,32 @@ export const Sparkline: React.FC<SparklineProps> = React.memo(
     const gradId = useId();
     const colors = getTrendColors(colorScheme);
     const stroke = quote.changePct >= 0 ? colors.upHex : colors.downHex;
+    const preOpen = isMarketPreOpen(quote.market);
+    const hasRealPoints = Boolean(points && points.length >= 2);
 
     const geom = useMemo(() => {
-      const base =
-        points && points.length >= 2
-          ? [...points.slice(0, -1), quote.price > 0 ? quote.price : points[points.length - 1]]
-          : buildAnchoredPreview(quote);
+      if (preOpen && !hasRealPoints) {
+        const midY = height / 2;
+        const prevClose = quote.prevClose > 0 ? quote.prevClose : quote.price;
+        const pctDiff =
+          prevClose > 0 && quote.price > 0 ? (quote.price - prevClose) / prevClose : 0;
+        // Map call-auction / pre-open price delta smoothly into [-0.35h, +0.35h] around midline
+        const clamped = Math.max(-0.05, Math.min(0.05, pctDiff));
+        const auctionY = midY - (clamped / 0.05) * (height * 0.34);
+        const hasAuctionMove = Math.abs(pctDiff) > 0.0001;
+        return {
+          mode: 'preopen' as const,
+          refY: midY,
+          auctionY,
+          hasAuctionMove,
+          linePath: '',
+          areaPath: '',
+        };
+      }
+
+      const base = hasRealPoints
+        ? [...points!.slice(0, -1), quote.price > 0 ? quote.price : points![points!.length - 1]]
+        : buildAnchoredPreview(quote);
 
       const prevClose = quote.prevClose > 0 ? quote.prevClose : base[0];
       let minP = Math.min(...base, prevClose);
@@ -91,8 +112,27 @@ export const Sparkline: React.FC<SparklineProps> = React.memo(
       const areaPath = `${linePath} L${toX(base.length - 1).toFixed(1)},${(height - padY).toFixed(1)} L${toX(0).toFixed(1)},${(height - padY).toFixed(1)} Z`;
       const refY = toY(prevClose);
 
-      return { linePath, areaPath, refY };
-    }, [points, quote.price, quote.prevClose, quote.open, quote.high, quote.low, quote.symbol, width, height]);
+      return {
+        mode: 'live' as const,
+        linePath,
+        areaPath,
+        refY,
+        auctionY: refY,
+        hasAuctionMove: false,
+      };
+    }, [
+      preOpen,
+      hasRealPoints,
+      points,
+      quote.price,
+      quote.prevClose,
+      quote.open,
+      quote.high,
+      quote.low,
+      quote.symbol,
+      width,
+      height,
+    ]);
 
     return (
       <svg
@@ -118,15 +158,37 @@ export const Sparkline: React.FC<SparklineProps> = React.memo(
           strokeDasharray="2 2"
           opacity="0.7"
         />
-        <path d={geom.areaPath} fill={`url(#${gradId})`} />
-        <path
-          d={geom.linePath}
-          fill="none"
-          stroke={stroke}
-          strokeWidth="1.35"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        />
+        {geom.mode === 'preopen' ? (
+          geom.hasAuctionMove ? (
+            <>
+              <line
+                x1="2"
+                x2={width - 4}
+                y1={geom.auctionY}
+                y2={geom.auctionY}
+                stroke={stroke}
+                strokeWidth="1.2"
+                strokeDasharray="2 2"
+                opacity="0.85"
+              />
+              <circle cx={width - 3} cy={geom.auctionY} r="2" fill={stroke} />
+            </>
+          ) : (
+            <circle cx={width / 2} cy={geom.refY} r="1.5" fill="#64748b" opacity="0.8" />
+          )
+        ) : (
+          <>
+            <path d={geom.areaPath} fill={`url(#${gradId})`} />
+            <path
+              d={geom.linePath}
+              fill="none"
+              stroke={stroke}
+              strokeWidth="1.35"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+          </>
+        )}
       </svg>
     );
   }
