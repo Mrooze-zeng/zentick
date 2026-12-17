@@ -364,7 +364,7 @@ export const MobileTerminal: React.FC = () => {
                     <div className="flex items-center gap-2 shrink-0 tabular-nums">
                       <Sparkline
                         quote={q}
-                        points={sparklines[q.symbol]}
+                        series={sparklines[q.symbol]}
                         colorScheme={colorScheme}
                         width={54}
                         height={24}

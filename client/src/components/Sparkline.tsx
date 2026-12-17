@@ -1,11 +1,11 @@
 import React, { useId, useMemo } from 'react';
-import { isMarketPreOpen } from '../hooks/useSparklines';
+import { SparklineSeries, getMarketSessionPhase } from '../hooks/useSparklines';
 import { ColorScheme, Quote } from '../types';
 import { getTrendColors } from '../utils/format';
 
 interface SparklineProps {
   quote: Quote;
-  points?: number[];
+  series?: SparklineSeries;
   colorScheme: ColorScheme;
   width?: number;
   height?: number;
@@ -58,25 +58,26 @@ function buildAnchoredPreview(quote: Quote): number[] {
 }
 
 export const Sparkline: React.FC<SparklineProps> = React.memo(
-  ({ quote, points, colorScheme, width = 54, height = 22, className = '' }) => {
+  ({ quote, series, colorScheme, width = 54, height = 22, className = '' }) => {
     const gradId = useId();
     const colors = getTrendColors(colorScheme);
     const stroke = quote.changePct >= 0 ? colors.upHex : colors.downHex;
-    const preOpen = isMarketPreOpen(quote.market);
-    const hasRealPoints = Boolean(points && points.length >= 2);
+    const phase = series?.phase ?? getMarketSessionPhase(quote.market);
+    const prices = series?.prices;
+    const hasRealPoints = Boolean(prices && prices.length >= 2);
+    const progress = series ? series.progress : 1;
 
     const geom = useMemo(() => {
-      if (preOpen && !hasRealPoints) {
+      if (phase === 'call_auction' && !hasRealPoints) {
         const midY = height / 2;
         const prevClose = quote.prevClose > 0 ? quote.prevClose : quote.price;
         const pctDiff =
           prevClose > 0 && quote.price > 0 ? (quote.price - prevClose) / prevClose : 0;
-        // Map call-auction / pre-open price delta smoothly into [-0.35h, +0.35h] around midline
         const clamped = Math.max(-0.05, Math.min(0.05, pctDiff));
         const auctionY = midY - (clamped / 0.05) * (height * 0.34);
         const hasAuctionMove = Math.abs(pctDiff) > 0.0001;
         return {
-          mode: 'preopen' as const,
+          mode: 'auction' as const,
           refY: midY,
           auctionY,
           hasAuctionMove,
@@ -86,10 +87,17 @@ export const Sparkline: React.FC<SparklineProps> = React.memo(
       }
 
       const base = hasRealPoints
-        ? [...points!.slice(0, -1), quote.price > 0 ? quote.price : points![points!.length - 1]]
+        ? phase === 'prev_day'
+          ? prices!
+          : [...prices!.slice(0, -1), quote.price > 0 ? quote.price : prices![prices!.length - 1]]
         : buildAnchoredPreview(quote);
 
-      const prevClose = quote.prevClose > 0 ? quote.prevClose : base[0];
+      const prevClose =
+        phase === 'prev_day'
+          ? base[0]
+          : quote.prevClose > 0
+            ? quote.prevClose
+            : base[0];
       let minP = Math.min(...base, prevClose);
       let maxP = Math.max(...base, prevClose);
       if (maxP - minP < 1e-6) {
@@ -99,11 +107,11 @@ export const Sparkline: React.FC<SparklineProps> = React.memo(
 
       const padX = 1;
       const padY = 2;
-      const innerW = width - padX * 2;
+      const drawW = (width - padX * 2) * (hasRealPoints ? Math.max(0.08, Math.min(1, progress)) : 1);
       const innerH = height - padY * 2;
       const denom = Math.max(base.length - 1, 1);
 
-      const toX = (i: number) => padX + (i / denom) * innerW;
+      const toX = (i: number) => padX + (i / denom) * drawW;
       const toY = (p: number) => padY + ((maxP - p) / (maxP - minP)) * innerH;
 
       const linePath = base
@@ -121,9 +129,10 @@ export const Sparkline: React.FC<SparklineProps> = React.memo(
         hasAuctionMove: false,
       };
     }, [
-      preOpen,
+      phase,
       hasRealPoints,
-      points,
+      prices,
+      progress,
       quote.price,
       quote.prevClose,
       quote.open,
@@ -158,7 +167,7 @@ export const Sparkline: React.FC<SparklineProps> = React.memo(
           strokeDasharray="2 2"
           opacity="0.7"
         />
-        {geom.mode === 'preopen' ? (
+        {geom.mode === 'auction' ? (
           geom.hasAuctionMove ? (
             <>
               <line

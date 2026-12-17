@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Pin, Plus, Search, Star, Trash2, X } from 'lucide-react';
+import { SparklineSeries } from '../hooks/useSparklines';
 import { ColorScheme, Quote, SearchResult } from '../types';
 import { formatPct, formatPrice, getChangeTextClass, getTrendColors } from '../utils/format';
 import { Sparkline } from './Sparkline';
@@ -8,7 +9,7 @@ interface WatchlistPanelProps {
   watchlist: Quote[];
   selectedSymbol: string;
   priceDirections: Record<string, 'up' | 'down' | null>;
-  sparklines?: Record<string, number[]>;
+  sparklines?: Record<string, SparklineSeries>;
   colorScheme: ColorScheme;
   onSelect: (symbol: string) => void;
   onRemove: (symbol: string) => void;
@@ -262,7 +263,7 @@ export const WatchlistPanel: React.FC<WatchlistPanelProps> = React.memo(({
               <div className="flex items-center gap-2 shrink-0">
                 <Sparkline
                   quote={q}
-                  points={sparklines?.[q.symbol]}
+                  series={sparklines?.[q.symbol]}
                   colorScheme={colorScheme}
                   width={50}
                   height={22}

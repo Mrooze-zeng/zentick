@@ -466,7 +466,7 @@ export const DesktopWidget: React.FC<DesktopWidgetProps> = ({ onExitWebPreview }
               </span>
               <Sparkline
                 quote={currentTicker}
-                points={sparklines[currentTicker.symbol]}
+                series={sparklines[currentTicker.symbol]}
                 colorScheme={colorScheme}
                 width={38}
                 height={16}
@@ -1112,7 +1112,7 @@ export const DesktopWidget: React.FC<DesktopWidgetProps> = ({ onExitWebPreview }
                 <div className="flex items-center gap-2 tabular-nums shrink-0">
                   <Sparkline
                     quote={q}
-                    points={sparklines[q.symbol]}
+                    series={sparklines[q.symbol]}
                     colorScheme={colorScheme}
                     width={44}
                     height={18}
