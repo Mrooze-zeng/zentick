@@ -204,9 +204,11 @@ impl PublicProviders {
 
     async fn fetch_eastmoney_klines(&self, meta: &StockMeta, interval: &str) -> Option<Vec<KlineBar>> {
         if interval == "intraday" {
+            let ext_param = if meta.market == MarketType::US { "&iscr=1" } else { "" };
             let url = format!(
-                "https://push2his.eastmoney.com/api/qt/stock/trends2/get?secid={}&fields1=f1,f2,f3,f4,f5,f6,f7,f8,f9,f10,f11,f12,f13&fields2=f51,f52,f53,f54,f55,f56,f57,f58&ndays=1",
-                urlencoding::encode(&meta.secid)
+                "https://push2his.eastmoney.com/api/qt/stock/trends2/get?secid={}&fields1=f1,f2,f3,f4,f5,f6,f7,f8,f9,f10,f11,f12,f13&fields2=f51,f52,f53,f54,f55,f56,f57,f58&ndays=1{}",
+                urlencoding::encode(&meta.secid),
+                ext_param
             );
             let json = self.get_json(&url, Some("https://quote.eastmoney.com/")).await?;
             let trends = json.pointer("/data/trends")?.as_array()?;
@@ -293,11 +295,17 @@ impl PublicProviders {
             "1W" => ("1wk", "2y"),
             _ => ("1m", "1d"),
         };
+        let ext = if interval == "intraday" && meta.market == MarketType::US {
+            "&includePrePost=true"
+        } else {
+            ""
+        };
         let url = format!(
-            "https://query1.finance.yahoo.com/v8/finance/chart/{}?interval={}&range={}",
+            "https://query1.finance.yahoo.com/v8/finance/chart/{}?interval={}&range={}{}",
             urlencoding::encode(&meta.yahoo_symbol),
             iv,
-            range
+            range,
+            ext
         );
         let json = self.get_json(&url, None).await?;
         let ts = json.pointer("/chart/result/0/timestamp")?.as_array()?;

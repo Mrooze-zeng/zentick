@@ -21,15 +21,24 @@ pub fn is_valid_trading_minute(unix_sec: i64, market: MarketType) -> bool {
     };
     let off = FixedOffset::east_opt(offset_hours(market, utc.month()) * 3600).unwrap();
     let local = utc.with_timezone(&off);
-    match local.weekday() {
-        Weekday::Sat | Weekday::Sun => return false,
-        _ => {}
-    }
     let mins = local.hour() * 60 + local.minute();
     match market {
-        MarketType::CN => (570..=690).contains(&mins) || (780..=900).contains(&mins),
-        MarketType::HK => (570..=720).contains(&mins) || (780..=960).contains(&mins),
-        MarketType::US => (570..=960).contains(&mins),
+        MarketType::CN => match local.weekday() {
+            Weekday::Sun => false,
+            Weekday::Sat => mins <= 150,
+            _ => (555..=690).contains(&mins) || (780..=900).contains(&mins) || mins >= 1260 || mins <= 150,
+        },
+        MarketType::HK => match local.weekday() {
+            Weekday::Sun => false,
+            Weekday::Sat => mins <= 180,
+            _ => (555..=720).contains(&mins) || (780..=960).contains(&mins) || mins >= 1035 || mins <= 180,
+        },
+        MarketType::US => match local.weekday() {
+            Weekday::Sat => false,
+            Weekday::Sun => mins >= 1200,
+            Weekday::Fri => mins <= 1200,
+            _ => true,
+        },
     }
 }
 

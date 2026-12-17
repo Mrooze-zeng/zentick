@@ -34,25 +34,126 @@ function getMarketLocalParts(date: Date, market: MarketType) {
   };
 }
 
-function getSessionTotalSlots(market: MarketType): number {
-  if (market === 'CN') return 241; // 09:30-11:30, 13:00-15:00
-  if (market === 'HK') return 331; // 09:30-12:00, 13:00-16:00
-  return 391; // 09:30-16:00 ET
+interface ActiveWindow {
+  startSec: number;
+  endSec: number;
+  totalSlots: number;
+  kind: 'regular' | 'extended' | 'call_auction';
+}
+
+function getOffsetHours(market: MarketType, date: Date): number {
+  if (market !== 'US') return 8;
+  const m = date.getUTCMonth() + 1;
+  return m >= 3 && m <= 10 ? -4 : -5;
+}
+
+/**
+ * Returns the active trading session window (regular, call auction, pre-market,
+ * after-hours, or night session) covering `now`, or null if outside all sessions.
+ */
+function getActiveSessionWindow(market: MarketType, now = new Date()): ActiveWindow | null {
+  const offSec = getOffsetHours(market, now) * 3600;
+  const nowSec = Math.floor(now.getTime() / 1000);
+  const local = new Date((nowSec + offSec) * 1000);
+  const wd = local.getUTCDay(); // 0=Sun..6=Sat
+  const mins = local.getUTCHours() * 60 + local.getUTCMinutes();
+  const midnightSec =
+    Math.floor(Date.UTC(local.getUTCFullYear(), local.getUTCMonth(), local.getUTCDate()) / 1000) -
+    offSec;
+  const atMin = (m: number) => midnightSec + m * 60;
+
+  if (market === 'US') {
+    // Overnight night session: Sun 20:00 -> Mon 04:00, ..., Thu 20:00 -> Fri 04:00 ET
+    if (wd >= 0 && wd <= 4 && mins >= 1200) {
+      return { startSec: atMin(1200), endSec: atMin(1440 + 240), totalSlots: 480, kind: 'extended' };
+    }
+    if (wd >= 1 && wd <= 5 && mins < 240) {
+      return { startSec: atMin(-240), endSec: atMin(240), totalSlots: 480, kind: 'extended' };
+    }
+    if (wd >= 1 && wd <= 5) {
+      // Pre-market: 04:00 - 09:24 ET
+      if (mins >= 240 && mins < 565) {
+        return { startSec: atMin(240), endSec: atMin(570), totalSlots: 330, kind: 'extended' };
+      }
+      // Call auction / opening: 09:25 - 09:29 ET
+      if (mins >= 565 && mins < 570) {
+        return { startSec: atMin(565), endSec: atMin(570), totalSlots: 391, kind: 'call_auction' };
+      }
+      // Regular session: 09:30 - 16:00 ET
+      if (mins >= 570 && mins <= 960) {
+        return { startSec: atMin(570), endSec: atMin(960), totalSlots: 391, kind: 'regular' };
+      }
+      // After-hours: 16:01 - 20:00 ET
+      if (mins > 960 && mins <= 1200) {
+        return { startSec: atMin(960), endSec: atMin(1200), totalSlots: 240, kind: 'extended' };
+      }
+    }
+    return null;
+  }
+
+  if (market === 'HK') {
+    // Night session (e.g. HSI night futures / extended): Mon-Fri 17:15 -> next day 03:00 HKT
+    if (wd >= 1 && wd <= 5 && mins >= 1035) {
+      return { startSec: atMin(1035), endSec: atMin(1440 + 180), totalSlots: 585, kind: 'extended' };
+    }
+    if (wd >= 2 && wd <= 6 && mins <= 180) {
+      return { startSec: atMin(1035 - 1440), endSec: atMin(180), totalSlots: 585, kind: 'extended' };
+    }
+    if (wd >= 1 && wd <= 5) {
+      if (mins >= 555 && mins < 570) {
+        return { startSec: atMin(555), endSec: atMin(570), totalSlots: 331, kind: 'call_auction' };
+      }
+      if (mins >= 570 && mins <= 960) {
+        return { startSec: atMin(570), endSec: atMin(960), totalSlots: 331, kind: 'regular' };
+      }
+    }
+    return null;
+  }
+
+  // CN A-share & night futures: Mon-Fri 21:00 -> next day 02:30 CST
+  if (wd >= 1 && wd <= 5 && mins >= 1260) {
+    return { startSec: atMin(1260), endSec: atMin(1440 + 150), totalSlots: 330, kind: 'extended' };
+  }
+  if (wd >= 2 && wd <= 6 && mins <= 150) {
+    return { startSec: atMin(1260 - 1440), endSec: atMin(150), totalSlots: 330, kind: 'extended' };
+  }
+  if (wd >= 1 && wd <= 5) {
+    if (mins >= 555 && mins < 570) {
+      return { startSec: atMin(555), endSec: atMin(570), totalSlots: 241, kind: 'call_auction' };
+    }
+    if (mins >= 570 && mins <= 900) {
+      return { startSec: atMin(570), endSec: atMin(900), totalSlots: 241, kind: 'regular' };
+    }
+  }
+  return null;
+}
+
+/**
+ * Extracts the latest contiguous session segment (splitting on gaps > 120 minutes,
+ * which preserves CN/HK lunch breaks while separating distinct trading days / night sessions).
+ */
+function extractLatestSessionBars(bars: KlineBar[]): KlineBar[] {
+  if (bars.length <= 2) return bars;
+  let startIdx = 0;
+  for (let i = bars.length - 1; i > 0; i--) {
+    if (bars[i].time - bars[i - 1].time > 7200) {
+      startIdx = i;
+      break;
+    }
+  }
+  return bars.slice(startIdx);
 }
 
 /**
  * Determines the current market session phase:
- * - 'prev_day': Weekend, or weekday before call auction (CN/HK < 09:15, US < 09:25 ET)
  * - 'call_auction': Weekday during call auction (CN/HK 09:15-09:29, US 09:25-09:29 ET)
- * - 'today': Weekday at or after market open (>= 09:30 local time)
+ * - 'today': Active regular OR active extended/night session
+ * - 'prev_day': Closed / waiting for next session
  */
 export function getMarketSessionPhase(market: MarketType, now = new Date()): SparklinePhase {
-  const { isWeekday, mins } = getMarketLocalParts(now, market);
-  if (!isWeekday) return 'prev_day';
-  const auctionStart = market === 'US' ? 9 * 60 + 25 : 9 * 60 + 15;
-  const openStart = 9 * 60 + 30;
-  if (mins < auctionStart) return 'prev_day';
-  if (mins < openStart) return 'call_auction';
+  const win = getActiveSessionWindow(market, now);
+  if (!win) return 'prev_day';
+  if (win.kind === 'call_auction') return 'call_auction';
   return 'today';
 }
 
@@ -68,54 +169,76 @@ function downsampleCloses(bars: KlineBar[], maxPoints = 32): number[] {
 
 function buildSparklineSeries(bars: KlineBar[], market: MarketType): SparklineSeries {
   const now = new Date();
-  const phase = getMarketSessionPhase(market, now);
+  const win = getActiveSessionWindow(market, now);
   const { dateStr: todayStr, mins } = getMarketLocalParts(now, market);
-  const totalSlots = getSessionTotalSlots(market);
 
-  // 1. Before call auction or on weekend: show previous trading day's valid session curve
-  if (phase === 'prev_day') {
+  // 1. Call auction (09:15-09:29 CN/HK, 09:25-09:29 US): never show yesterday's curve
+  if (win && win.kind === 'call_auction') {
+    const auctionBars = bars.filter((b) => b.time >= win.startSec && b.time <= win.endSec);
     return {
-      prices: bars.length >= 2 ? downsampleCloses(bars, 32) : [],
+      prices: auctionBars.length >= 2 ? downsampleCloses(auctionBars, 32) : [],
+      progress: Math.max(0.06, Math.min(1, auctionBars.length / win.totalSlots)),
+      phase: 'call_auction',
+    };
+  }
+
+  // 2. Active extended / night / pre-market / after-hours session:
+  // If this instrument actually has live bars in the current extended/night window, display them!
+  if (win && win.kind === 'extended') {
+    const extBars = bars.filter((b) => b.time >= win.startSec && b.time <= win.endSec);
+    if (extBars.length >= 2) {
+      return {
+        prices: downsampleCloses(extBars, 32),
+        progress: Math.max(0.08, Math.min(1, extBars.length / win.totalSlots)),
+        phase: 'today',
+      };
+    }
+    // Instrument has no night/extended session data -> fall back to previous completed trading session
+    const latest = extractLatestSessionBars(bars);
+    return {
+      prices: latest.length >= 2 ? downsampleCloses(latest, 32) : [],
       progress: 1,
       phase: 'prev_day',
     };
   }
 
-  // Filter strictly for bars belonging to today's local trading date
+  // 3. Active regular session (09:30 - close): strictly show today's regular session bars
+  if (win && win.kind === 'regular') {
+    const regBars = bars.filter((b) => b.time >= win.startSec && b.time <= win.endSec);
+    if (regBars.length >= 2) {
+      return {
+        prices: downsampleCloses(regBars, 32),
+        progress: Math.max(0.08, Math.min(1, regBars.length / win.totalSlots)),
+        phase: 'today',
+      };
+    }
+    // First 5 minutes after open before 2nd bar arrives
+    if (mins < 9 * 60 + 35) {
+      return {
+        prices: regBars.map((b) => b.close),
+        progress: 0.08,
+        phase: 'call_auction',
+      };
+    }
+  }
+
+  // 4. After today's regular close or closed/weekend/holiday:
+  // If bars belong to today's regular session, show today's completed session; otherwise previous trading day's session.
   const todayBars = bars.filter(
     (b) => getMarketLocalParts(new Date(b.time * 1000), market).dateStr === todayStr
   );
-
-  // 2. During call auction (09:15-09:29): show today's auction state (never yesterday's curve)
-  if (phase === 'call_auction') {
+  if (todayBars.length >= 2 && mins >= 9 * 60 + 30) {
+    const latestToday = extractLatestSessionBars(todayBars);
     return {
-      prices: todayBars.length >= 2 ? downsampleCloses(todayBars, 32) : [],
-      progress: Math.max(0.06, Math.min(1, todayBars.length / totalSlots)),
-      phase: 'call_auction',
+      prices: downsampleCloses(latestToday, 32),
+      progress: 1,
+      phase: 'prev_day',
     };
   }
 
-  // 3. During/after today's trading session (>= 09:30): show today's intraday curve scaled to session length
-  if (todayBars.length >= 2) {
-    return {
-      prices: downsampleCloses(todayBars, 32),
-      progress: Math.max(0.08, Math.min(1, todayBars.length / totalSlots)),
-      phase: 'today',
-    };
-  }
-
-  // First few minutes of open (09:30-09:35) before 2nd minute bar arrives: show today's live state
-  if (mins < 9 * 60 + 35) {
-    return {
-      prices: todayBars.map((b) => b.close),
-      progress: 0.08,
-      phase: 'call_auction',
-    };
-  }
-
-  // Holiday fallback (> 09:35 with zero bars from today): show previous trading day's closed curve
+  const latest = extractLatestSessionBars(bars);
   return {
-    prices: bars.length >= 2 ? downsampleCloses(bars, 32) : [],
+    prices: latest.length >= 2 ? downsampleCloses(latest, 32) : [],
     progress: 1,
     phase: 'prev_day',
   };

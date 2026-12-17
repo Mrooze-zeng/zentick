@@ -128,11 +128,22 @@ function isValidTradingMinute(unixSec: number, market: MarketType): boolean {
   const off = market === 'US' ? (d.getUTCMonth() + 1 >= 3 && d.getUTCMonth() + 1 <= 10 ? -4 : -5) : 8;
   const local = new Date((unixSec + off * 3600) * 1000);
   const wd = local.getUTCDay();
-  if (wd === 0 || wd === 6) return false;
   const mins = local.getUTCHours() * 60 + local.getUTCMinutes();
-  if (market === 'CN') return (mins >= 570 && mins <= 690) || (mins >= 780 && mins <= 900);
-  if (market === 'HK') return (mins >= 570 && mins <= 720) || (mins >= 780 && mins <= 960);
-  return mins >= 570 && mins <= 960;
+  if (market === 'CN') {
+    if (wd === 0) return false;
+    if (wd === 6) return mins <= 150; // Friday night session ending Saturday 02:30
+    return (mins >= 555 && mins <= 690) || (mins >= 780 && mins <= 900) || mins >= 1260 || mins <= 150;
+  }
+  if (market === 'HK') {
+    if (wd === 0) return false;
+    if (wd === 6) return mins <= 180; // Friday night session ending Saturday 03:00
+    return (mins >= 555 && mins <= 720) || (mins >= 780 && mins <= 960) || mins >= 1035 || mins <= 180;
+  }
+  // US: Sun 20:00 ET -> Fri 20:00 ET (covers overnight 20:00-04:00, pre-market 04:00-09:30, regular 09:30-16:00, after-hours 16:00-20:00)
+  if (wd === 6) return false;
+  if (wd === 0) return mins >= 1200;
+  if (wd === 5) return mins <= 1200;
+  return true;
 }
 
 function buildChinaOverview(
@@ -589,7 +600,8 @@ export class WebMarketEngine {
     };
 
     if (interval === 'intraday') {
-      const url = `https://push2his.eastmoney.com/api/qt/stock/trends2/get?secid=${encodeURIComponent(meta.secid)}&fields1=f1,f2,f3,f4,f5,f6,f7,f8,f9,f10,f11,f12,f13&fields2=f51,f52,f53,f54,f55,f56,f57,f58&ndays=1`;
+      const extParam = meta.market === 'US' ? '&iscr=1' : '';
+      const url = `https://push2his.eastmoney.com/api/qt/stock/trends2/get?secid=${encodeURIComponent(meta.secid)}&fields1=f1,f2,f3,f4,f5,f6,f7,f8,f9,f10,f11,f12,f13&fields2=f51,f52,f53,f54,f55,f56,f57,f58&ndays=1${extParam}`;
       const json = await fetchJsonp<{ data?: { trends?: string[] } }>(url);
       const trends = json?.data?.trends;
       if (Array.isArray(trends) && trends.length > 0) {
