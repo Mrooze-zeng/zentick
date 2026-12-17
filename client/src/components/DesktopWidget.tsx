@@ -108,7 +108,7 @@ export const DesktopWidget: React.FC<DesktopWidgetProps> = ({ onExitWebPreview }
     fetchKlines,
   } = useMarketStream(selectedSymbol);
 
-  const sparklines = useSparklines(watchlist, fetchKlines, expanded);
+  const sparklines = useSparklines(watchlist, fetchKlines, true);
 
   useEffect(() => {
     const q = searchQuery.trim();
@@ -431,7 +431,7 @@ export const DesktopWidget: React.FC<DesktopWidgetProps> = ({ onExitWebPreview }
         onMouseLeave={handleMouseLeave}
         onClick={() => syncWindowExpanded(true)}
         className={`${
-          isDesktop ? 'w-full h-full' : 'w-[228px] h-[38px]'
+          isDesktop ? 'w-full h-full' : 'w-[268px] h-[38px]'
         } flex items-center justify-center select-none ${
           supportsTransparentPill ? 'p-[3px] bg-transparent' : 'bg-[#0f1522]'
         }`}
@@ -464,7 +464,14 @@ export const DesktopWidget: React.FC<DesktopWidgetProps> = ({ onExitWebPreview }
               <span className="text-[11px] font-medium text-slate-200 truncate">
                 {currentTicker.name}
               </span>
-              <div className="flex items-center gap-1.5 shrink-0">
+              <Sparkline
+                quote={currentTicker}
+                points={sparklines[currentTicker.symbol]}
+                colorScheme={colorScheme}
+                width={38}
+                height={16}
+              />
+              <div className="flex items-center gap-1 shrink-0">
                 <span className={`text-[11px] font-bold ${tickerCls}`}>
                   {formatPrice(currentTicker.price, currentTicker.market)}
                 </span>

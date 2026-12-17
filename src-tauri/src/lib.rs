@@ -34,7 +34,7 @@ use crate::models::WidgetAnimEvent;
 use crate::models::{KlineResponse, Quote, SearchResult, SnapshotPayload, StockDetailPayload};
 
 #[cfg(desktop)]
-const COLLAPSED_W: f64 = 214.0;
+const COLLAPSED_W: f64 = 264.0;
 #[cfg(desktop)]
 const COLLAPSED_H: f64 = 38.0;
 #[cfg(desktop)]
