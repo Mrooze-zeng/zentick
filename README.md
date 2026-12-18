@@ -87,13 +87,14 @@
 - 在 iPhone **Safari** 直接打开：**https://mrooze-zeng.github.io/zentick/**
 - 点击底部 **分享 → 添加到主屏幕**，桌面即刻生成带 ZenTick 图标的全屏独立看盘 App（支持港/美/A 股实时行情、分时/K线、A 股涨跌柱状图、盘口与资金流、自选股本地持久化）。
 
-### 方式二：直接下载安装包（Windows / macOS / Android / iOS）
+### 方式二：直接下载安装包（Windows / macOS / Android / iOS / VS Code）
 前往 **[Releases](https://github.com/Mrooze-zeng/zentick/releases/latest)** 下载：
 - `ZenTick-Portable-x.x.x-win-x64.exe`：Windows 单文件绿色免安装版，双击即用
 - `ZenTick-Setup-x.x.x-win-x64.exe`：Windows 标准安装程序
 - `ZenTick-x.x.x-macos-universal.dmg`：macOS 通用镜像（同时支持 Apple Silicon M1–M4 与 Intel 芯片；首次打开如遇未签名提示，可执行 `xattr -cr /Applications/ZenTick.app` 后打开）
 - `ZenTick-x.x.x-android-arm64.apk`：Android 手机端安装包（已签名，支持竖屏四栏看盘）
 - `ZenTick-x.x.x-ios-unsigned.ipa`：iOS 未签名真机包（可用 Sideloadly / AltStore / 个人 UDID 证书安装）
+- `ZenTick-x.x.x-vscode.vsix`：VS Code / Cursor / Windsurf 扩展插件（状态栏实时轮播 + 悬停行情表 + 侧边栏分时/K线与 A 股涨跌分布，支持 `code --install-extension` 一键安装）
 
 ### 方式三：本地源码开发与打包
 
