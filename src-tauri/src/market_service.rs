@@ -15,7 +15,7 @@ use crate::models::{
 };
 use crate::providers::{build_china_overview, PublicProviders};
 use crate::simulator::SimulatorEngine;
-use crate::trading_session::compute_market_status;
+use crate::trading_session::{compute_market_status, get_valid_intraday_timestamps, is_regular_session_open};
 
 #[derive(Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -336,6 +336,38 @@ impl MarketService {
                 interval: interval.into(),
                 bars,
                 source,
+            }
+        } else if interval == "intraday" && !is_regular_session_open(m.market) {
+            let live_quote = self
+                .inner
+                .read()
+                .await
+                .live_quotes
+                .get(symbol)
+                .filter(|q| q.source != "simulated" && q.price > 0.0)
+                .cloned();
+            if let Some(q) = live_quote {
+                let bars = get_valid_intraday_timestamps(m.market)
+                    .into_iter()
+                    .map(|time| crate::models::KlineBar {
+                        time,
+                        open: q.price,
+                        high: q.price,
+                        low: q.price,
+                        close: q.price,
+                        volume: 0,
+                        vwap: Some(q.price),
+                    })
+                    .collect();
+                KlineResponse {
+                    symbol: symbol.into(), interval: interval.into(), bars,
+                    source: "previous_close".into(),
+                }
+            } else {
+                KlineResponse {
+                    symbol: symbol.into(), interval: interval.into(), bars: Vec::new(),
+                    source: "simulated".into(),
+                }
             }
         } else {
             let mut g = self.inner.write().await;

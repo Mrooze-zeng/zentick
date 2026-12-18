@@ -7,7 +7,7 @@ import {
 } from '../services/desktopBridge';
 
 const DISMISSED_KEY = 'zentick:dismissedRelease';
-const WEB_APP_VERSION = '2.2.10';
+const WEB_APP_VERSION = '2.2.11';
 
 function detectWebPlatform(): { label: string; matchAsset: (name: string) => boolean } {
   const ua = navigator.userAgent.toLowerCase();

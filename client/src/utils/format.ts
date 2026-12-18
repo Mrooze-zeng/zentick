@@ -83,6 +83,8 @@ export function getSourceLabel(source: string): string {
       return '东方财富';
     case 'tencent':
       return '腾讯行情';
+    case 'previous_close':
+      return '上一交易日收盘';
     case 'yahoo':
       return 'Yahoo';
     case 'live':

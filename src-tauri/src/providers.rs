@@ -8,7 +8,7 @@ use crate::models::{
     CapitalFlow, CapitalFlowBreakdown, CapitalFlowPoint, ChinaMarketOverview, KlineBar,
     MarketBreadthBucket, MarketType, Quote, SearchResult, StockMeta,
 };
-use crate::trading_session::is_valid_trading_minute;
+use crate::trading_session::{is_regular_trading_minute};
 
 pub struct PublicProviders {
     client: Client,
@@ -246,7 +246,7 @@ impl PublicProviders {
         if interval == "intraday" {
             let ext_param = if meta.market == MarketType::US { "&iscr=1" } else { "" };
             let url = format!(
-                "https://push2his.eastmoney.com/api/qt/stock/trends2/get?secid={}&fields1=f1,f2,f3,f4,f5,f6,f7,f8,f9,f10,f11,f12,f13&fields2=f51,f52,f53,f54,f55,f56,f57,f58&ndays=1{}",
+                "https://push2his.eastmoney.com/api/qt/stock/trends2/get?secid={}&fields1=f1,f2,f3,f4,f5,f6,f7,f8,f9,f10,f11,f12,f13&fields2=f51,f52,f53,f54,f55,f56,f57,f58&ndays=5{}",
                 urlencoding::encode(&meta.secid),
                 ext_param
             );
@@ -266,7 +266,7 @@ impl PublicProviders {
                 let low: f64 = parts[4].parse().ok()?;
                 let volume: u64 = parts[5].parse().unwrap_or(0);
                 let vwap: f64 = parts[7].parse().unwrap_or(close);
-                if close > 0.0 && is_valid_trading_minute(time, meta.market) {
+                if close > 0.0 && is_regular_trading_minute(time, meta.market) {
                     bars.push(KlineBar {
                         time,
                         open,
@@ -278,7 +278,7 @@ impl PublicProviders {
                     });
                 }
             }
-            return Some(bars);
+            return Some(latest_intraday_session(bars));
         }
 
         let klt = match interval {
@@ -327,7 +327,8 @@ impl PublicProviders {
 
     async fn fetch_yahoo_klines(&self, meta: &StockMeta, interval: &str) -> Option<Vec<KlineBar>> {
         let (iv, range) = match interval {
-            "intraday" | "1m" => ("1m", "1d"),
+            "intraday" => ("1m", "5d"),
+            "1m" => ("1m", "1d"),
             "5m" => ("5m", "5d"),
             "15m" => ("15m", "5d"),
             "1h" => ("60m", "1mo"),
@@ -370,8 +371,12 @@ impl PublicProviders {
             ) else {
                 continue;
             };
-            if interval == "intraday" && !is_valid_trading_minute(time, meta.market) {
+            if interval == "intraday" && !is_regular_trading_minute(time, meta.market) {
                 continue;
+            }
+            if interval == "intraday" && bars.last().is_some_and(|last: &KlineBar| time - last.time > 7200) {
+                cum_pv = 0.0;
+                cum_vol = 0.0;
             }
             let v = vols.get(i).and_then(Value::as_u64).unwrap_or(0);
             cum_pv += c * (v.max(1) as f64);
@@ -386,7 +391,7 @@ impl PublicProviders {
                 vwap: if interval == "intraday" { Some(cum_pv / cum_vol) } else { None },
             });
         }
-        Some(bars)
+        Some(if interval == "intraday" { latest_intraday_session(bars) } else { bars })
     }
 
     pub async fn fetch_capital_flow(&self, meta: &StockMeta) -> Option<CapitalFlow> {
@@ -621,6 +626,15 @@ pub fn build_china_overview(
         source: source.into(),
         updated_at: Utc::now().timestamp_millis(),
     }
+}
+
+fn latest_intraday_session(mut bars: Vec<KlineBar>) -> Vec<KlineBar> {
+    bars.sort_by_key(|bar| bar.time);
+    let start = (1..bars.len())
+        .rev()
+        .find(|&i| bars[i].time - bars[i - 1].time > 7200)
+        .unwrap_or(0);
+    bars.into_iter().skip(start).collect()
 }
 
 fn parse_eastmoney_dt(s: &str, market: MarketType) -> i64 {

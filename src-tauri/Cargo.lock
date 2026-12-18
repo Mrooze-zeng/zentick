@@ -4356,7 +4356,7 @@ dependencies = [
 
 [[package]]
 name = "zentick"
-version = "2.2.10"
+version = "2.2.11"
 dependencies = [
  "chrono",
  "reqwest 0.12.28",

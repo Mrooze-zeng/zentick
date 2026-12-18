@@ -124,27 +124,58 @@ function parseEmDt(str: string, market: MarketType): number {
   return Number.isFinite(ms) ? Math.floor(ms / 1000) : Math.floor(Date.now() / 1000);
 }
 
-function isValidTradingMinute(unixSec: number, market: MarketType): boolean {
-  const d = new Date(unixSec * 1000);
-  const off = market === 'US' ? (d.getUTCMonth() + 1 >= 3 && d.getUTCMonth() + 1 <= 10 ? -4 : -5) : 8;
-  const local = new Date((unixSec + off * 3600) * 1000);
-  const wd = local.getUTCDay();
-  const mins = local.getUTCHours() * 60 + local.getUTCMinutes();
-  if (market === 'CN') {
-    if (wd === 0) return false;
-    if (wd === 6) return mins <= 150; // Friday night session ending Saturday 02:30
-    return (mins >= 555 && mins <= 690) || (mins >= 780 && mins <= 900) || mins >= 1260 || mins <= 150;
+function isRegularTradingMinute(unixSec: number, market: MarketType): boolean {
+  const clock = getMarketClock(market, new Date(unixSec * 1000));
+  if (clock.weekday === 'Sat' || clock.weekday === 'Sun') return false;
+  if (market === 'CN') return (clock.mins >= 570 && clock.mins <= 690) || (clock.mins >= 780 && clock.mins <= 900);
+  if (market === 'HK') return (clock.mins >= 570 && clock.mins <= 720) || (clock.mins >= 780 && clock.mins <= 960);
+  return clock.mins >= 570 && clock.mins <= 960;
+}
+
+function getMarketClock(market: MarketType, now = new Date()) {
+  const timeZone = market === 'US' ? 'America/New_York' : 'Asia/Shanghai';
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone, year: 'numeric', month: '2-digit', day: '2-digit', weekday: 'short',
+    hour: '2-digit', minute: '2-digit', hour12: false,
+  }).formatToParts(now);
+  const get = (type: string) => parts.find((p) => p.type === type)?.value || '';
+  return {
+    year: Number(get('year')), month: Number(get('month')), day: Number(get('day')),
+    weekday: get('weekday'), mins: (Number(get('hour')) % 24) * 60 + Number(get('minute')),
+  };
+}
+
+function isRegularSessionOpen(market: MarketType): boolean {
+  const { weekday, mins } = getMarketClock(market);
+  if (weekday === 'Sat' || weekday === 'Sun') return false;
+  if (market === 'CN') return (mins >= 570 && mins < 690) || (mins >= 780 && mins < 900);
+  if (market === 'HK') return (mins >= 570 && mins < 720) || (mins >= 780 && mins < 960);
+  return mins >= 570 && mins < 960;
+}
+
+function latestIntradaySession(bars: KlineBar[]): KlineBar[] {
+  const sorted = [...bars].sort((a, b) => a.time - b.time);
+  let start = 0;
+  for (let i = sorted.length - 1; i > 0; i--) {
+    if (sorted[i].time - sorted[i - 1].time > 7200) {
+      start = i;
+      break;
+    }
   }
-  if (market === 'HK') {
-    if (wd === 0) return false;
-    if (wd === 6) return mins <= 180; // Friday night session ending Saturday 03:00
-    return (mins >= 555 && mins <= 720) || (mins >= 780 && mins <= 960) || mins >= 1035 || mins <= 180;
-  }
-  // US: Sun 20:00 ET -> Fri 20:00 ET (covers overnight 20:00-04:00, pre-market 04:00-09:30, regular 09:30-16:00, after-hours 16:00-20:00)
-  if (wd === 6) return false;
-  if (wd === 0) return mins >= 1200;
-  if (wd === 5) return mins <= 1200;
-  return true;
+  return sorted.slice(start);
+}
+
+function lastSessionTimestamps(market: MarketType): number[] {
+  const clock = getMarketClock(market);
+  let daysBack = clock.weekday === 'Sun' ? 2 : clock.weekday === 'Sat' ? 1 : 0;
+  if (daysBack === 0 && clock.mins < 570) daysBack = clock.weekday === 'Mon' ? 3 : 1;
+  const date = new Date(Date.UTC(clock.year, clock.month - 1, clock.day - daysBack));
+  const offsetHours = market === 'US'
+    ? (date.getUTCMonth() + 1 >= 3 && date.getUTCMonth() + 1 <= 10 ? -4 : -5)
+    : 8;
+  const midnight = Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()) / 1000 - offsetHours * 3600;
+  const mins = market === 'CN' ? [570, 690, 780, 900] : market === 'HK' ? [570, 720, 780, 960] : [570, 960];
+  return mins.map((minute) => midnight + minute * 60);
 }
 
 function buildChinaOverview(
@@ -641,7 +672,7 @@ export class WebMarketEngine {
 
     if (interval === 'intraday') {
       const extParam = meta.market === 'US' ? '&iscr=1' : '';
-      const url = `https://push2his.eastmoney.com/api/qt/stock/trends2/get?secid=${encodeURIComponent(meta.secid)}&fields1=f1,f2,f3,f4,f5,f6,f7,f8,f9,f10,f11,f12,f13&fields2=f51,f52,f53,f54,f55,f56,f57,f58&ndays=1${extParam}`;
+      const url = `https://push2his.eastmoney.com/api/qt/stock/trends2/get?secid=${encodeURIComponent(meta.secid)}&fields1=f1,f2,f3,f4,f5,f6,f7,f8,f9,f10,f11,f12,f13&fields2=f51,f52,f53,f54,f55,f56,f57,f58&ndays=5${extParam}`;
       const json = await fetchJsonp<{ data?: { trends?: string[] } }>(url);
       const trends = json?.data?.trends;
       if (Array.isArray(trends) && trends.length > 0) {
@@ -658,8 +689,9 @@ export class WebMarketEngine {
               vwap: Number(vwap) || Number(c),
             };
           })
-          .filter((b) => Number.isFinite(b.close) && b.close > 0 && isValidTradingMinute(b.time, meta.market));
-        if (bars.length > 0) return saveCache({ bars, source: 'eastmoney' });
+          .filter((b) => Number.isFinite(b.close) && b.close > 0 && isRegularTradingMinute(b.time, meta.market));
+        const latestSession = latestIntradaySession(bars);
+        if (latestSession.length > 0) return saveCache({ bars: latestSession, source: 'eastmoney' });
       }
     } else {
       const kltMap: Record<Exclude<KlineInterval, 'intraday'>, number> = { '1m': 1, '5m': 5, '15m': 15, '1h': 60, '1D': 101, '1W': 102 };
@@ -678,7 +710,16 @@ export class WebMarketEngine {
     }
 
     // Fallback synthetic bars anchored to current quote
-    const q = this.ensureState(meta);
+    const q = this.quotes.get(meta.symbol) || this.ensureState(meta);
+    if (interval === 'intraday' && !isRegularSessionOpen(meta.market) && q.source !== 'simulated' && q.price > 0) {
+      const bars: KlineBar[] = lastSessionTimestamps(meta.market).map((time) => ({
+        time, open: q.price, high: q.price, low: q.price, close: q.price, volume: 0, vwap: q.price,
+      }));
+      return saveCache({ bars, source: 'previous_close' });
+    }
+    if (interval === 'intraday' && !isRegularSessionOpen(meta.market)) {
+      return saveCache({ bars: [], source: 'simulated' });
+    }
     const step = interval === '1D' ? 86400 : interval === '1W' ? 604800 : interval === '1h' ? 3600 : interval === '15m' ? 900 : interval === '5m' ? 300 : 60;
     const count = 90;
     const nowSec = Math.floor(Date.now() / 1000);

@@ -42,6 +42,38 @@ pub fn is_valid_trading_minute(unix_sec: i64, market: MarketType) -> bool {
     }
 }
 
+pub fn is_regular_trading_minute(unix_sec: i64, market: MarketType) -> bool {
+    let Some(utc) = DateTime::<Utc>::from_timestamp(unix_sec, 0) else {
+        return false;
+    };
+    let offset = FixedOffset::east_opt(offset_hours(market, utc.month()) * 3600).unwrap();
+    let local = utc.with_timezone(&offset);
+    if matches!(local.weekday(), Weekday::Sat | Weekday::Sun) {
+        return false;
+    }
+    let mins = local.hour() * 60 + local.minute();
+    match market {
+        MarketType::CN => (570..=690).contains(&mins) || (780..=900).contains(&mins),
+        MarketType::HK => (570..=720).contains(&mins) || (780..=960).contains(&mins),
+        MarketType::US => (570..=960).contains(&mins),
+    }
+}
+
+pub fn is_regular_session_open(market: MarketType) -> bool {
+    let now = Utc::now();
+    let offset = FixedOffset::east_opt(offset_hours(market, now.month()) * 3600).unwrap();
+    let local = now.with_timezone(&offset);
+    if matches!(local.weekday(), Weekday::Sat | Weekday::Sun) {
+        return false;
+    }
+    let mins = local.hour() * 60 + local.minute();
+    match market {
+        MarketType::CN => (570..690).contains(&mins) || (780..900).contains(&mins),
+        MarketType::HK => (570..720).contains(&mins) || (780..960).contains(&mins),
+        MarketType::US => (570..960).contains(&mins),
+    }
+}
+
 pub fn get_valid_intraday_timestamps(market: MarketType) -> Vec<i64> {
     let now = Utc::now();
     let off_sec = offset_hours(market, now.month()) * 3600;
