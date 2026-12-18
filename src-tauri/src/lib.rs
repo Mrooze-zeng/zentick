@@ -559,19 +559,51 @@ async fn perform_update(
                 })
                 .await?;
 
-                std::process::Command::new(&dest)
-                    .spawn()
-                    .map_err(|e| format!("启动安装程序失败: {}", e))?;
+                let executable = std::env::current_exe()
+                    .map_err(|e| format!("获取应用程序路径失败: {}", e))?;
+                let helper_path = std::env::temp_dir()
+                    .join(format!("zentick-updater-{}.ps1", std::process::id()));
+                let helper_script = r#"
+param([int]$ParentProcessId, [string]$InstallerPath, [string]$ExecutablePath)
+while (Get-Process -Id $ParentProcessId -ErrorAction SilentlyContinue) {
+  Start-Sleep -Milliseconds 300
+}
+try {
+  Start-Process -FilePath $InstallerPath -ArgumentList '/S' -Wait | Out-Null
+} catch {}
+Start-Sleep -Milliseconds 500
+try {
+  Start-Process -FilePath $ExecutablePath | Out-Null
+} catch {}
+Remove-Item -LiteralPath $PSCommandPath -Force -ErrorAction SilentlyContinue
+"#;
+                tokio::fs::write(&helper_path, helper_script)
+                    .await
+                    .map_err(|e| format!("创建更新脚本失败: {}", e))?;
 
-                // Exit current instance cleanly so installer can overwrite files
-                let exit_handle = app.clone();
-                tauri::async_runtime::spawn(async move {
-                    tokio::time::sleep(Duration::from_millis(600)).await;
-                    if let Some(st) = exit_handle.try_state::<AppState>() {
-                        st.is_quitting.store(true, Ordering::Relaxed);
-                    }
-                    exit_handle.exit(0);
-                });
+                use std::os::windows::process::CommandExt;
+                std::process::Command::new("powershell.exe")
+                    .args([
+                        "-NoProfile",
+                        "-NonInteractive",
+                        "-ExecutionPolicy",
+                        "Bypass",
+                        "-WindowStyle",
+                        "Hidden",
+                        "-File",
+                    ])
+                    .arg(&helper_path)
+                    .arg(std::process::id().to_string())
+                    .arg(&dest)
+                    .arg(&executable)
+                    .creation_flags(0x08000000) // CREATE_NO_WINDOW
+                    .spawn()
+                    .map_err(|e| format!("启动后台更新程序失败: {}", e))?;
+
+                if let Some(st) = app.try_state::<AppState>() {
+                    st.is_quitting.store(true, Ordering::Relaxed);
+                }
+                app.exit(0);
 
                 return Ok("installing".into());
             }
