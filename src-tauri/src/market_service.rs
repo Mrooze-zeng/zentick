@@ -75,7 +75,16 @@ impl MarketInner {
         let Ok(prefs) = serde_json::from_str::<UserPrefs>(&text) else {
             return;
         };
-        for m in prefs.custom_stocks {
+        for mut m in prefs.custom_stocks {
+            if m.market == MarketType::HK {
+                let trimmed = m.code.trim_start_matches('0');
+                let y_code = if trimmed.len() < 4 {
+                    format!("{:0>4}", trimmed)
+                } else {
+                    trimmed.to_string()
+                };
+                m.yahoo_symbol = format!("{}.HK", y_code);
+            }
             self.catalog.entry(m.symbol.clone()).or_insert(m);
         }
         if let Some(wl) = prefs.watchlist_symbols {

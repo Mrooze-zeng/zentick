@@ -97,6 +97,79 @@ function fetchJsonp<T>(url: string, timeoutMs = 4500): Promise<T | null> {
   });
 }
 
+function toTencentQuoteCode(meta: StockMeta): string {
+  if (meta.market === 'HK') {
+    if (meta.isIndex) return `hk${meta.code}`;
+    return `r_hk${meta.code.padStart(5, '0')}`;
+  }
+  if (meta.market === 'CN') {
+    const prefix =
+      meta.symbol.endsWith('.SH') || meta.secid.startsWith('1.') || /^[569]/.test(meta.code)
+        ? 'sh'
+        : 'sz';
+    return `${prefix}${meta.code.padStart(6, '0')}`;
+  }
+  if (meta.isIndex) {
+    if (meta.symbol === '^IXIC') return 'us.IXIC';
+    if (meta.symbol === '^SPX') return 'us.INX';
+  }
+  return `us${meta.code.toUpperCase()}`;
+}
+
+function toTencentKlineCode(meta: StockMeta): string {
+  if (meta.market === 'HK') return `hk${meta.isIndex ? meta.code : meta.code.padStart(5, '0')}`;
+  if (meta.market === 'CN') {
+    const prefix =
+      meta.symbol.endsWith('.SH') || meta.secid.startsWith('1.') || /^[569]/.test(meta.code)
+        ? 'sh'
+        : 'sz';
+    return `${prefix}${meta.code.padStart(6, '0')}`;
+  }
+  if (meta.isIndex) {
+    if (meta.symbol === '^IXIC') return 'us.IXIC';
+    if (meta.symbol === '^SPX') return 'us.INX';
+  }
+  return `us${meta.code.toUpperCase()}`;
+}
+
+function fetchTencentQuoteScript(tCode: string, timeoutMs = 4500): Promise<string | null> {
+  return new Promise((resolve) => {
+    const varName = `v_${tCode}`;
+    const script = document.createElement('script');
+    let settled = false;
+
+    const cleanup = () => {
+      if (script.parentNode) script.parentNode.removeChild(script);
+    };
+
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      resolve(null);
+    }, timeoutMs);
+
+    script.src = `https://qt.gtimg.cn/q=${encodeURIComponent(tCode)}`;
+    script.async = true;
+    script.onload = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      const val = (window as unknown as Record<string, unknown>)[varName];
+      cleanup();
+      resolve(typeof val === 'string' && val.length > 0 ? val : null);
+    };
+    script.onerror = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      cleanup();
+      resolve(null);
+    };
+    document.head.appendChild(script);
+  });
+}
+
 function getTickSize(price: number, market: MarketType): number {
   if (market === 'US' || market === 'CN') return price < 1 ? 0.001 : 0.01;
   if (price < 0.5) return 0.005;
@@ -538,16 +611,9 @@ export class WebMarketEngine {
   }
 
   private async fetchTencentQuote(meta: StockMeta): Promise<Quote | null> {
-    const code = meta.market === 'HK'
-      ? `hk${meta.code.padStart(5, '0')}`
-      : meta.market === 'CN'
-        ? `${meta.symbol.endsWith('.SH') || /^[569]/.test(meta.code) ? 'sh' : 'sz'}${meta.code}`
-        : `us${meta.code}`;
+    const code = toTencentQuoteCode(meta);
     try {
-      const response = await fetch(`https://qt.gtimg.cn/q=${encodeURIComponent(code)}`);
-      if (!response.ok) return null;
-      const text = await response.text();
-      const payload = text.split('=')[1]?.trim().replace(/^"|";?$/g, '');
+      const payload = await fetchTencentQuoteScript(code);
       if (!payload) return null;
       const fields = payload.split('~');
       const num = (index: number, fallback = 0) => {
@@ -560,15 +626,22 @@ export class WebMarketEngine {
       const open = num(5, prevClose) || prevClose;
       const high = num(33, Math.max(price, open)) || Math.max(price, open);
       const low = num(34, Math.min(price, open)) || Math.min(price, open);
-      const change = num(31, price - prevClose);
+      const change = fields[31] !== undefined && fields[31] !== '' ? num(31, price - prevClose) : price - prevClose;
+      const turnoverRaw = num(37);
+      const turnover = meta.market === 'CN' ? turnoverRaw * 10_000 : turnoverRaw;
       const q: Quote = {
         symbol: meta.symbol, code: meta.code, name: meta.name, enName: meta.enName,
         market: meta.market, currency: meta.currency, isIndex: meta.isIndex,
         price, prevClose, open, high, low, change,
-        changePct: num(32, prevClose > 0 ? change / prevClose * 100 : 0),
-        volume: Math.max(0, Math.floor(num(6))), turnover: Math.max(0, num(37) * 10_000),
-        amplitude: prevClose > 0 ? (high - low) / prevClose * 100 : 0,
-        turnoverRate: 0, peRatio: 0, marketCap: 0, source: 'tencent', updatedAt: Date.now(),
+        changePct: fields[32] !== undefined && fields[32] !== '' ? num(32) : prevClose > 0 ? (change / prevClose) * 100 : 0,
+        volume: Math.max(0, Math.floor(num(6))),
+        turnover: Math.max(0, turnover),
+        amplitude: prevClose > 0 ? ((high - low) / prevClose) * 100 : 0,
+        turnoverRate: num(38),
+        peRatio: Math.max(0, num(39)),
+        marketCap: num(45) > 0 ? num(45) * 1e8 : 0,
+        source: 'tencent',
+        updatedAt: Date.now(),
       };
       return this.ensureState(meta, q);
     } catch {
@@ -709,7 +782,13 @@ export class WebMarketEngine {
       }
     }
 
-    // Fallback synthetic bars anchored to current quote
+    // Fallback 1: Tencent Finance CORS-enabled intraday & daily/weekly K-line API
+    const tBars = await this.fetchTencentKlines(meta, interval);
+    if (tBars && tBars.length > 0) {
+      return saveCache({ bars: tBars, source: 'tencent' });
+    }
+
+    // Fallback 2: Synthetic bars anchored to current quote
     const q = this.quotes.get(meta.symbol) || this.ensureState(meta);
     if (interval === 'intraday' && !isRegularSessionOpen(meta.market) && q.source !== 'simulated' && q.price > 0) {
       const bars: KlineBar[] = lastSessionTimestamps(meta.market).map((time) => ({
@@ -741,6 +820,95 @@ export class WebMarketEngine {
     return saveCache({ bars, source: 'simulated' });
   }
 
+  private async fetchTencentKlines(meta: StockMeta, interval: KlineInterval): Promise<KlineBar[] | null> {
+    const tCode = toTencentKlineCode(meta);
+    try {
+      if (interval === 'intraday') {
+        const resp = await fetch(
+          `https://web.ifzq.gtimg.cn/appstock/app/minute/query?code=${encodeURIComponent(tCode)}`
+        );
+        if (!resp.ok) return null;
+        const json = (await resp.json()) as {
+          data?: Record<string, { data?: { date?: string; data?: string[] } }>;
+        };
+        const entry = json?.data?.[tCode]?.data;
+        const rows = entry?.data;
+        if (!Array.isArray(rows) || rows.length === 0) return null;
+        const rawDate = entry?.date || '';
+        const dateStr =
+          rawDate.length === 8
+            ? `${rawDate.slice(0, 4)}-${rawDate.slice(4, 6)}-${rawDate.slice(6, 8)}`
+            : new Date().toISOString().slice(0, 10);
+        let prevCumVol = 0;
+        let cumTurnover = 0;
+        const bars: KlineBar[] = [];
+        for (const row of rows) {
+          const parts = row.trim().split(/\s+/);
+          if (parts.length < 3) continue;
+          const hhmm = parts[0];
+          const price = Number(parts[1]);
+          const cumVol = Number(parts[2]) || 0;
+          if (!Number.isFinite(price) || price <= 0 || hhmm.length < 4) continue;
+          const dt = `${dateStr} ${hhmm.slice(0, 2)}:${hhmm.slice(2, 4)}`;
+          const time = parseEmDt(dt, meta.market);
+          const vol = Math.max(0, cumVol - prevCumVol);
+          prevCumVol = cumVol;
+          cumTurnover += price * Math.max(vol, 1);
+          const vwap = cumVol > 0 ? cumTurnover / Math.max(cumVol, 1) : price;
+          if (isRegularTradingMinute(time, meta.market)) {
+            bars.push({
+              time,
+              open: price,
+              high: price,
+              low: price,
+              close: price,
+              volume: vol,
+              vwap: Number(vwap.toFixed(3)),
+            });
+          }
+        }
+        return bars.length > 0 ? bars : null;
+      }
+
+      if (interval === '1D' || interval === '1W') {
+        const period = interval === '1W' ? 'week' : 'day';
+        const endpoint =
+          meta.market === 'HK'
+            ? 'hkfqkline/get'
+            : meta.market === 'US'
+              ? 'usfqkline/get'
+              : 'fqkline/get';
+        const resp = await fetch(
+          `https://web.ifzq.gtimg.cn/appstock/app/${endpoint}?param=${encodeURIComponent(tCode)},${period},,,120,qfq`
+        );
+        if (!resp.ok) return null;
+        const json = (await resp.json()) as {
+          data?: Record<string, Record<string, unknown[]>>;
+        };
+        const obj = json?.data?.[tCode];
+        const rows = (obj?.[`qfq${period}`] || obj?.[period]) as unknown[][] | undefined;
+        if (!Array.isArray(rows) || rows.length === 0) return null;
+        const bars: KlineBar[] = [];
+        for (const r of rows) {
+          if (!Array.isArray(r) || r.length < 6) continue;
+          const time = parseEmDt(String(r[0]), meta.market);
+          const open = Number(r[1]);
+          const close = Number(r[2]);
+          const high = Number(r[3]);
+          const low = Number(r[4]);
+          const volume = Number(r[5]) || 0;
+          if (Number.isFinite(close) && close > 0) {
+            bars.push({ time, open, high, low, close, volume });
+          }
+        }
+        return bars.length > 0 ? bars : null;
+      }
+    } catch {
+      // ignore transient errors
+    }
+    return null;
+  }
+
   async searchStocks(query: string): Promise<SearchResult[]> {
     const q = query.trim();
     if (!q) return [];
@@ -757,7 +925,8 @@ export class WebMarketEngine {
 
       const code = market === 'HK' ? item.Code.padStart(5, '0') : market === 'CN' ? item.Code.padStart(6, '0') : item.Code.toUpperCase();
       const symbol = market === 'CN' ? `${code}.${item.MktNum === '1' || code.startsWith('6') ? 'SH' : 'SZ'}` : `${code}.${market}`;
-      const yahooSymbol = market === 'HK' ? `${code.replace(/^0/, '')}.HK` : market === 'CN' ? `${code}.${symbol.endsWith('.SH') ? 'SS' : 'SZ'}` : code;
+      const hkYahoo = code.replace(/^0+/, '').padStart(4, '0');
+      const yahooSymbol = market === 'HK' ? `${hkYahoo}.HK` : market === 'CN' ? `${code}.${symbol.endsWith('.SH') ? 'SS' : 'SZ'}` : code;
       results.push({ symbol, code, name: item.Name, enName: code, market, secid: item.QuoteID || `${item.MktNum}.${code}`, yahooSymbol });
       if (results.length >= 12) break;
     }

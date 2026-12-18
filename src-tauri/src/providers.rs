@@ -71,12 +71,18 @@ impl PublicProviders {
         let change = number(31).unwrap_or(price - prev_close);
         let change_pct = number(32).unwrap_or_else(|| if prev_close > 0.0 { change / prev_close * 100.0 } else { 0.0 });
         let volume = number(6).unwrap_or(0.0).max(0.0) as u64;
+        let turnover_raw = number(37).unwrap_or(0.0);
+        let turnover = if meta.market == MarketType::CN {
+            turnover_raw * 10_000.0
+        } else {
+            turnover_raw
+        };
         Some(Quote {
             symbol: meta.symbol.clone(), code: meta.code.clone(), name: meta.name.clone(),
             en_name: meta.en_name.clone(), market: meta.market, currency: meta.currency.clone(),
             is_index: if meta.is_index { Some(true) } else { None }, pinned: None,
             price, prev_close, open, high, low, change, change_pct, volume,
-            turnover: number(37).unwrap_or(0.0) * 10_000.0,
+            turnover,
             amplitude: if prev_close > 0.0 { (high - low) / prev_close * 100.0 } else { 0.0 },
             turnover_rate: 0.0, pe_ratio: 0.0, market_cap: 0.0,
             source: "tencent".into(), updated_at: Utc::now().timestamp_millis(),
@@ -234,11 +240,134 @@ impl PublicProviders {
                 return Some((bars, "eastmoney".into()));
             }
         }
+        if let Some(bars) = self.fetch_tencent_klines(meta, interval).await {
+            if !bars.is_empty() {
+                return Some((bars, "tencent".into()));
+            }
+        }
         if let Some(bars) = self.fetch_yahoo_klines(meta, interval).await {
             if !bars.is_empty() {
                 return Some((bars, "yahoo".into()));
             }
         }
+        None
+    }
+
+    async fn fetch_tencent_klines(&self, meta: &StockMeta, interval: &str) -> Option<Vec<KlineBar>> {
+        let t_code = match meta.market {
+            MarketType::HK => format!("hk{:0>5}", meta.code),
+            MarketType::CN => {
+                let prefix = if meta.symbol.ends_with(".SH")
+                    || meta.secid.starts_with("1.")
+                    || meta.code.starts_with('5')
+                    || meta.code.starts_with('6')
+                    || meta.code.starts_with('9')
+                {
+                    "sh"
+                } else {
+                    "sz"
+                };
+                format!("{}{:0>6}", prefix, meta.code)
+            }
+            MarketType::US => format!("us{}", meta.code.to_uppercase()),
+        };
+
+        if interval == "intraday" {
+            let url = format!(
+                "https://web.ifzq.gtimg.cn/appstock/app/minute/query?code={}",
+                urlencoding::encode(&t_code)
+            );
+            let json = self.get_json(&url, None).await?;
+            let data_obj = json.pointer(&format!("/data/{}/data", t_code))?;
+            let rows = data_obj.get("data")?.as_array()?;
+            let raw_date = data_obj.get("date").and_then(Value::as_str).unwrap_or("");
+            let date_str = if raw_date.len() == 8 {
+                format!("{}-{}-{}", &raw_date[0..4], &raw_date[4..6], &raw_date[6..8])
+            } else {
+                Utc::now().format("%Y-%m-%d").to_string()
+            };
+            let mut bars = Vec::with_capacity(rows.len());
+            let mut prev_cum_vol: u64 = 0;
+            for row in rows {
+                let s = row.as_str()?;
+                let parts: Vec<&str> = s.split_whitespace().collect();
+                if parts.len() < 3 || parts[0].len() < 4 {
+                    continue;
+                }
+                let dt = format!("{} {}:{}", date_str, &parts[0][0..2], &parts[0][2..4]);
+                let time = parse_eastmoney_dt(&dt, meta.market);
+                let price: f64 = parts[1].parse().ok()?;
+                let cum_vol: u64 = parts[2].parse::<f64>().unwrap_or(0.0).max(0.0) as u64;
+                let vol = cum_vol.saturating_sub(prev_cum_vol);
+                prev_cum_vol = cum_vol;
+                if price > 0.0 && is_regular_trading_minute(time, meta.market) {
+                    bars.push(KlineBar {
+                        time,
+                        open: price,
+                        high: price,
+                        low: price,
+                        close: price,
+                        volume: vol,
+                        vwap: Some(price),
+                    });
+                }
+            }
+            return Some(bars);
+        }
+
+        if interval == "1D" || interval == "1W" {
+            let period = if interval == "1W" { "week" } else { "day" };
+            let endpoint = match meta.market {
+                MarketType::HK => "hkfqkline/get",
+                MarketType::US => "usfqkline/get",
+                MarketType::CN => "fqkline/get",
+            };
+            let url = format!(
+                "https://web.ifzq.gtimg.cn/appstock/app/{}?param={},{} ,,,120,qfq",
+                endpoint,
+                urlencoding::encode(&t_code),
+                period
+            )
+            .replace(' ', "");
+            let json = self.get_json(&url, None).await?;
+            let stock_obj = json.pointer(&format!("/data/{}", t_code))?;
+            let qfq_key = format!("qfq{}", period);
+            let rows = stock_obj
+                .get(&qfq_key)
+                .or_else(|| stock_obj.get(period))?
+                .as_array()?;
+            let mut bars = Vec::with_capacity(rows.len());
+            for row in rows {
+                let arr = row.as_array()?;
+                if arr.len() < 6 {
+                    continue;
+                }
+                let dt = arr[0].as_str()?;
+                let time = parse_eastmoney_dt(dt, meta.market);
+                let open: f64 = arr[1].as_str().and_then(|s| s.parse().ok())?;
+                let close: f64 = arr[2].as_str().and_then(|s| s.parse().ok())?;
+                let high: f64 = arr[3].as_str().and_then(|s| s.parse().ok())?;
+                let low: f64 = arr[4].as_str().and_then(|s| s.parse().ok())?;
+                let volume: u64 = arr[5]
+                    .as_str()
+                    .and_then(|s| s.parse::<f64>().ok())
+                    .unwrap_or(0.0)
+                    .max(0.0) as u64;
+                if close > 0.0 {
+                    bars.push(KlineBar {
+                        time,
+                        open,
+                        high,
+                        low,
+                        close,
+                        volume,
+                        vwap: None,
+                    });
+                }
+            }
+            return Some(bars);
+        }
+
         None
     }
 
@@ -540,8 +669,13 @@ impl PublicProviders {
             let (code, symbol, yahoo_symbol) = match market {
                 MarketType::HK => {
                     let c = format!("{:0>5}", raw_code);
-                    let y = format!("{}.HK", c.trim_start_matches('0'));
-                    (c.clone(), format!("{}.HK", c), y)
+                    let trimmed = c.trim_start_matches('0');
+                    let y_code = if trimmed.len() < 4 {
+                        format!("{:0>4}", trimmed)
+                    } else {
+                        trimmed.to_string()
+                    };
+                    (c.clone(), format!("{}.HK", c), format!("{}.HK", y_code))
                 }
                 MarketType::CN => {
                     let c = format!("{:0>6}", raw_code);
