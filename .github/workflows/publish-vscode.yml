@@ -1,0 +1,35 @@
+name: Publish ZenTick to VS Code Marketplace
+
+on:
+  workflow_dispatch:
+
+jobs:
+  publish-marketplace:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Validate VSCE_PAT secret
+        env:
+          VSCE_PAT: ${{ secrets.VSCE_PAT }}
+        run: |
+          if [ -z "$VSCE_PAT" ]; then
+            echo "::error::Missing VSCE_PAT secret. Add your Azure DevOps Marketplace PAT in Settings -> Secrets and variables -> Actions -> VSCE_PAT."
+            exit 1
+          fi
+
+      - name: Sync version & Publish to VS Code Marketplace
+        env:
+          VSCE_PAT: ${{ secrets.VSCE_PAT }}
+        run: |
+          VER=$(node -p "require('./package.json').version")
+          node -e "const fs=require('fs');const p='vscode-extension/package.json';const j=JSON.parse(fs.readFileSync(p,'utf8'));j.version='$VER';fs.writeFileSync(p,JSON.stringify(j,null,2)+'\n');"
+          cd vscode-extension
+          npx --yes @vscode/vsce publish -p "$VSCE_PAT"

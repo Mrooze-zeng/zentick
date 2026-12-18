@@ -6,6 +6,15 @@
   "publisher": "Mrooze-zeng",
   "license": "MIT",
   "icon": "icon.png",
+  "galleryBanner": {
+    "color": "#0b0e14",
+    "theme": "dark"
+  },
+  "homepage": "https://github.com/Mrooze-zeng/zentick#readme",
+  "bugs": {
+    "url": "https://github.com/Mrooze-zeng/zentick/issues"
+  },
+  "qna": "marketplace",
   "repository": {
     "type": "git",
     "url": "https://github.com/Mrooze-zeng/zentick.git"

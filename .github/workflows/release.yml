@@ -248,3 +248,15 @@ jobs:
           files: |
             release/*.vsix
           generate_release_notes: true
+
+      - name: Publish to VS Code Marketplace (when VSCE_PAT secret is set)
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          VSCE_PAT: ${{ secrets.VSCE_PAT }}
+        run: |
+          if [ -n "$VSCE_PAT" ]; then
+            cd vscode-extension
+            npx --yes @vscode/vsce publish --packagePath "../release/ZenTick-$(node -p "require('../package.json').version")-vscode.vsix" -p "$VSCE_PAT"
+          else
+            echo "Skipping VS Code Marketplace publish: VSCE_PAT secret is not configured."
+          fi
