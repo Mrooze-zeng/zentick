@@ -99,6 +99,36 @@ function activate(context) {
     }
   };
 
+  const downsampleMinMax = (rawBars, buckets = 16) => {
+    const byTime = new Map();
+    for (const b of rawBars) {
+      if (Number.isFinite(b.time) && Number.isFinite(b.close) && b.close > 0) {
+        byTime.set(b.time, b);
+      }
+    }
+    const bars = Array.from(byTime.values()).sort((a, b) => a.time - b.time);
+    if (bars.length <= buckets * 2) return bars.map((b) => b.close);
+    const out = [bars[0].close];
+    const inner = bars.length - 2;
+    const size = inner / buckets;
+    for (let b = 0; b < buckets; b++) {
+      const start = 1 + Math.floor(b * size);
+      const end = Math.min(bars.length - 1, 1 + Math.floor((b + 1) * size));
+      if (start >= end) continue;
+      let minIdx = start;
+      let maxIdx = start;
+      for (let i = start + 1; i < end; i++) {
+        if (bars[i].close < bars[minIdx].close) minIdx = i;
+        if (bars[i].close > bars[maxIdx].close) maxIdx = i;
+      }
+      if (minIdx === maxIdx) out.push(bars[minIdx].close);
+      else if (minIdx < maxIdx) out.push(bars[minIdx].close, bars[maxIdx].close);
+      else out.push(bars[maxIdx].close, bars[minIdx].close);
+    }
+    out.push(bars[bars.length - 1].close);
+    return out;
+  };
+
   const refreshSparklines = async () => {
     const wl = engine.getWatchlist();
     for (let i = 0; i < wl.length; i += 3) {
@@ -106,9 +136,8 @@ function activate(context) {
       await Promise.all(
         batch.map(async (q) => {
           const res = await engine.fetchKlines(q.symbol, 'intraday');
-          if (res.bars && res.bars.length >= 2) {
-            const step = Math.max(1, Math.floor(res.bars.length / 28));
-            sparklines[q.symbol] = res.bars.filter((_, idx) => idx % step === 0).map((b) => b.close);
+          if (res.source !== 'simulated' && res.bars && res.bars.length >= 2) {
+            sparklines[q.symbol] = downsampleMinMax(res.bars, 16);
           }
         })
       );

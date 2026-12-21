@@ -157,17 +157,45 @@ export function getMarketSessionPhase(market: MarketType, now = new Date()): Spa
   return 'today';
 }
 
-function downsampleCloses(bars: KlineBar[], maxPoints = 32): number[] {
-  if (bars.length <= maxPoints) return bars.map((b) => b.close);
-  const out: number[] = [];
-  const step = (bars.length - 1) / (maxPoints - 1);
-  for (let i = 0; i < maxPoints; i++) {
-    out.push(bars[Math.round(i * step)].close);
+function downsampleMinMax(bars: KlineBar[], buckets = 20): number[] {
+  if (bars.length <= buckets * 2) return bars.map((b) => b.close);
+  const out: number[] = [bars[0].close];
+  const inner = bars.length - 2;
+  const bucketSize = inner / buckets;
+  for (let b = 0; b < buckets; b++) {
+    const start = 1 + Math.floor(b * bucketSize);
+    const end = Math.min(bars.length - 1, 1 + Math.floor((b + 1) * bucketSize));
+    if (start >= end) continue;
+    let minIdx = start;
+    let maxIdx = start;
+    for (let i = start + 1; i < end; i++) {
+      if (bars[i].close < bars[minIdx].close) minIdx = i;
+      if (bars[i].close > bars[maxIdx].close) maxIdx = i;
+    }
+    if (minIdx === maxIdx) {
+      out.push(bars[minIdx].close);
+    } else if (minIdx < maxIdx) {
+      out.push(bars[minIdx].close, bars[maxIdx].close);
+    } else {
+      out.push(bars[maxIdx].close, bars[minIdx].close);
+    }
   }
+  out.push(bars[bars.length - 1].close);
   return out;
 }
 
-function buildSparklineSeries(bars: KlineBar[], market: MarketType): SparklineSeries {
+function normalizeBars(rawBars: KlineBar[]): KlineBar[] {
+  const byTime = new Map<number, KlineBar>();
+  for (const b of rawBars) {
+    if (Number.isFinite(b.time) && Number.isFinite(b.close) && b.close > 0) {
+      byTime.set(b.time, b);
+    }
+  }
+  return Array.from(byTime.values()).sort((a, b) => a.time - b.time);
+}
+
+function buildSparklineSeries(rawBars: KlineBar[], market: MarketType): SparklineSeries {
+  const bars = normalizeBars(rawBars);
   const now = new Date();
   const win = getActiveSessionWindow(market, now);
   const { dateStr: todayStr, mins } = getMarketLocalParts(now, market);
@@ -176,7 +204,7 @@ function buildSparklineSeries(bars: KlineBar[], market: MarketType): SparklineSe
   if (win && win.kind === 'call_auction') {
     const auctionBars = bars.filter((b) => b.time >= win.startSec && b.time <= win.endSec);
     return {
-      prices: auctionBars.length >= 2 ? downsampleCloses(auctionBars, 32) : [],
+      prices: auctionBars.length >= 2 ? downsampleMinMax(auctionBars) : [],
       progress: Math.max(0.06, Math.min(1, auctionBars.length / win.totalSlots)),
       phase: 'call_auction',
     };
@@ -188,7 +216,7 @@ function buildSparklineSeries(bars: KlineBar[], market: MarketType): SparklineSe
     const extBars = bars.filter((b) => b.time >= win.startSec && b.time <= win.endSec);
     if (extBars.length >= 2) {
       return {
-        prices: downsampleCloses(extBars, 32),
+        prices: downsampleMinMax(extBars),
         progress: Math.max(0.08, Math.min(1, extBars.length / win.totalSlots)),
         phase: 'today',
       };
@@ -196,7 +224,7 @@ function buildSparklineSeries(bars: KlineBar[], market: MarketType): SparklineSe
     // Instrument has no night/extended session data -> fall back to previous completed trading session
     const latest = extractLatestSessionBars(bars);
     return {
-      prices: latest.length >= 2 ? downsampleCloses(latest, 32) : [],
+      prices: latest.length >= 2 ? downsampleMinMax(latest) : [],
       progress: 1,
       phase: 'prev_day',
     };
@@ -207,7 +235,7 @@ function buildSparklineSeries(bars: KlineBar[], market: MarketType): SparklineSe
     const regBars = bars.filter((b) => b.time >= win.startSec && b.time <= win.endSec);
     if (regBars.length >= 2) {
       return {
-        prices: downsampleCloses(regBars, 32),
+        prices: downsampleMinMax(regBars),
         progress: Math.max(0.08, Math.min(1, regBars.length / win.totalSlots)),
         phase: 'today',
       };
@@ -230,15 +258,15 @@ function buildSparklineSeries(bars: KlineBar[], market: MarketType): SparklineSe
   if (todayBars.length >= 2 && mins >= 9 * 60 + 30) {
     const latestToday = extractLatestSessionBars(todayBars);
     return {
-      prices: downsampleCloses(latestToday, 32),
+      prices: downsampleMinMax(latestToday),
       progress: 1,
-      phase: 'prev_day',
+      phase: 'today',
     };
   }
 
   const latest = extractLatestSessionBars(bars);
   return {
-    prices: latest.length >= 2 ? downsampleCloses(latest, 32) : [],
+    prices: latest.length >= 2 ? downsampleMinMax(latest) : [],
     progress: 1,
     phase: 'prev_day',
   };
@@ -289,6 +317,9 @@ export function useSparklines(
           batch.map(async (item) => {
             try {
               const res = await fetchKlines(item.symbol, 'intraday');
+              if (res.source === 'simulated') {
+                return null;
+              }
               return {
                 sym: item.symbol,
                 series: buildSparklineSeries(res.bars || [], item.market),
