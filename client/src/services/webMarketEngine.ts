@@ -764,7 +764,36 @@ export class WebMarketEngine {
           })
           .filter((b) => Number.isFinite(b.close) && b.close > 0 && isRegularTradingMinute(b.time, meta.market));
         const latestSession = latestIntradaySession(bars);
-        if (latestSession.length > 0) return saveCache({ bars: latestSession, source: 'eastmoney' });
+        if (latestSession.length >= 2) return saveCache({ bars: latestSession, source: 'eastmoney' });
+      }
+
+      // EastMoney fallback: 1-minute kline endpoint (works reliably even when trends2 drops)
+      const k1Url = `https://push2his.eastmoney.com/api/qt/stock/kline/get?secid=${encodeURIComponent(meta.secid)}&fields1=f1,f2,f3,f4,f5,f6&fields2=f51,f52,f53,f54,f55,f56,f57,f58&klt=1&fqt=1&end=20500101&lmt=360`;
+      const k1Json = await fetchJsonp<{ data?: { klines?: string[] } }>(k1Url);
+      const k1Rows = k1Json?.data?.klines;
+      if (Array.isArray(k1Rows) && k1Rows.length > 0) {
+        let cumPv = 0;
+        let cumV = 0;
+        const k1Bars = k1Rows
+          .map((row) => {
+            const [dt, o, c, h, l, v] = row.split(',');
+            const close = Number(c);
+            const vol = Number(v) || 0;
+            cumPv += close * Math.max(vol, 1);
+            cumV += Math.max(vol, 1);
+            return {
+              time: parseEmDt(dt, meta.market),
+              open: Number(o),
+              high: Number(h),
+              low: Number(l),
+              close,
+              volume: vol,
+              vwap: Number((cumPv / cumV).toFixed(3)),
+            };
+          })
+          .filter((b) => Number.isFinite(b.close) && b.close > 0 && isRegularTradingMinute(b.time, meta.market));
+        const latestK1 = latestIntradaySession(k1Bars);
+        if (latestK1.length >= 2) return saveCache({ bars: latestK1, source: 'eastmoney' });
       }
     } else {
       const kltMap: Record<Exclude<KlineInterval, 'intraday'>, number> = { '1m': 1, '5m': 5, '15m': 15, '1h': 60, '1D': 101, '1W': 102 };
@@ -824,8 +853,9 @@ export class WebMarketEngine {
     const tCode = toTencentKlineCode(meta);
     try {
       if (interval === 'intraday') {
+        const ep = meta.market === 'HK' ? 'hkMinute/query' : 'minute/query';
         const resp = await fetch(
-          `https://web.ifzq.gtimg.cn/appstock/app/minute/query?code=${encodeURIComponent(tCode)}`
+          `https://web.ifzq.gtimg.cn/appstock/app/${ep}?code=${encodeURIComponent(tCode)}`
         );
         if (!resp.ok) return null;
         const json = (await resp.json()) as {

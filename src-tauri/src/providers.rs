@@ -273,8 +273,14 @@ impl PublicProviders {
         };
 
         if interval == "intraday" {
+            let ep = if meta.market == MarketType::HK {
+                "hkMinute/query"
+            } else {
+                "minute/query"
+            };
             let url = format!(
-                "https://web.ifzq.gtimg.cn/appstock/app/minute/query?code={}",
+                "https://web.ifzq.gtimg.cn/appstock/app/{}?code={}",
+                ep,
                 urlencoding::encode(&t_code)
             );
             let json = self.get_json(&url, None).await?;
@@ -379,23 +385,75 @@ impl PublicProviders {
                 urlencoding::encode(&meta.secid),
                 ext_param
             );
-            let json = self.get_json(&url, Some("https://quote.eastmoney.com/")).await?;
-            let trends = json.pointer("/data/trends")?.as_array()?;
-            let mut bars = Vec::with_capacity(trends.len());
-            for row in trends {
-                let s = row.as_str()?;
+            if let Some(json) = self.get_json(&url, Some("https://quote.eastmoney.com/")).await {
+                if let Some(trends) = json.pointer("/data/trends").and_then(Value::as_array) {
+                    let mut bars = Vec::with_capacity(trends.len());
+                    for row in trends {
+                        let Some(s) = row.as_str() else { continue };
+                        let parts: Vec<&str> = s.split(',').collect();
+                        if parts.len() < 8 {
+                            continue;
+                        }
+                        let time = parse_eastmoney_dt(parts[0], meta.market);
+                        let (Ok(open), Ok(close), Ok(high), Ok(low)) = (
+                            parts[1].parse::<f64>(),
+                            parts[2].parse::<f64>(),
+                            parts[3].parse::<f64>(),
+                            parts[4].parse::<f64>(),
+                        ) else {
+                            continue;
+                        };
+                        let volume: u64 = parts[5].parse().unwrap_or(0);
+                        let vwap: f64 = parts[7].parse().unwrap_or(close);
+                        if close > 0.0 && is_regular_trading_minute(time, meta.market) {
+                            bars.push(KlineBar {
+                                time,
+                                open,
+                                high,
+                                low,
+                                close,
+                                volume,
+                                vwap: Some(vwap),
+                            });
+                        }
+                    }
+                    let session = latest_intraday_session(bars);
+                    if session.len() >= 2 {
+                        return Some(session);
+                    }
+                }
+            }
+
+            // Fallback to EastMoney 1-minute kline endpoint when trends2 drops
+            let k1_url = format!(
+                "https://push2his.eastmoney.com/api/qt/stock/kline/get?secid={}&fields1=f1,f2,f3,f4,f5,f6&fields2=f51,f52,f53,f54,f55,f56,f57,f58&klt=1&fqt=1&end=20500101&lmt=360",
+                urlencoding::encode(&meta.secid)
+            );
+            let k1_json = self.get_json(&k1_url, Some("https://quote.eastmoney.com/")).await?;
+            let klines = k1_json.pointer("/data/klines")?.as_array()?;
+            let mut bars = Vec::with_capacity(klines.len());
+            let mut cum_pv = 0.0;
+            let mut cum_v = 0.0;
+            for row in klines {
+                let Some(s) = row.as_str() else { continue };
                 let parts: Vec<&str> = s.split(',').collect();
-                if parts.len() < 8 {
+                if parts.len() < 6 {
                     continue;
                 }
                 let time = parse_eastmoney_dt(parts[0], meta.market);
-                let open: f64 = parts[1].parse().ok()?;
-                let close: f64 = parts[2].parse().ok()?;
-                let high: f64 = parts[3].parse().ok()?;
-                let low: f64 = parts[4].parse().ok()?;
+                let (Ok(open), Ok(close), Ok(high), Ok(low)) = (
+                    parts[1].parse::<f64>(),
+                    parts[2].parse::<f64>(),
+                    parts[3].parse::<f64>(),
+                    parts[4].parse::<f64>(),
+                ) else {
+                    continue;
+                };
                 let volume: u64 = parts[5].parse().unwrap_or(0);
-                let vwap: f64 = parts[7].parse().unwrap_or(close);
                 if close > 0.0 && is_regular_trading_minute(time, meta.market) {
+                    let w = volume.max(1) as f64;
+                    cum_pv += close * w;
+                    cum_v += w;
                     bars.push(KlineBar {
                         time,
                         open,
@@ -403,7 +461,7 @@ impl PublicProviders {
                         low,
                         close,
                         volume,
-                        vwap: Some(vwap),
+                        vwap: Some(cum_pv / cum_v),
                     });
                 }
             }

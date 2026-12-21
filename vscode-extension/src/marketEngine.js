@@ -423,6 +423,20 @@ class MarketEngine {
           .filter((b) => Number.isFinite(b.close) && b.close > 0);
         if (bars.length >= 2) return save({ bars, source: 'eastmoney' });
       }
+      const k1Json = await fetchJson(
+        `https://push2his.eastmoney.com/api/qt/stock/kline/get?secid=${encodeURIComponent(meta.secid)}&fields1=f1,f2,f3,f4,f5,f6&fields2=f51,f52,f53,f54,f55,f56,f57,f58&klt=1&fqt=1&end=20500101&lmt=360`,
+        'https://quote.eastmoney.com/'
+      );
+      const k1Rows = k1Json?.data?.klines;
+      if (Array.isArray(k1Rows) && k1Rows.length >= 2) {
+        const bars = k1Rows
+          .map((row) => {
+            const [dt, o, c, h, l, v] = row.split(',');
+            return { time: parseDt(dt, meta.market), open: Number(o), high: Number(h), low: Number(l), close: Number(c), volume: Number(v) || 0 };
+          })
+          .filter((b) => Number.isFinite(b.close) && b.close > 0);
+        if (bars.length >= 2) return save({ bars, source: 'eastmoney' });
+      }
     } else {
       const klt = interval === '5m' ? 5 : interval === '1W' ? 102 : 101;
       const json = await fetchJson(
@@ -444,7 +458,8 @@ class MarketEngine {
     // 2. Tencent Finance fallback
     const tCode = toTencentCode(meta, false);
     if (interval === 'intraday') {
-      const json = await fetchJson(`https://web.ifzq.gtimg.cn/appstock/app/minute/query?code=${encodeURIComponent(tCode)}`);
+      const ep = meta.market === 'HK' ? 'hkMinute/query' : 'minute/query';
+      const json = await fetchJson(`https://web.ifzq.gtimg.cn/appstock/app/${ep}?code=${encodeURIComponent(tCode)}`);
       const entry = json?.data?.[tCode]?.data;
       const rows = entry?.data;
       if (Array.isArray(rows) && rows.length >= 2) {
