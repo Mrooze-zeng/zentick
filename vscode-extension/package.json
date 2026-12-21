@@ -2,7 +2,7 @@
   "name": "zentick",
   "displayName": "ZenTick — 港股 · 美股 · A股实时看盘",
   "description": "极简灵动的 VS Code 港股、美股、A股实时看盘扩展：状态栏实时轮播、A股涨跌分布柱状图、分时/K线走势、自选股走势缩略图与优先置顶。",
-  "version": "2.2.14",
+  "version": "2.2.15",
   "publisher": "mrooze",
   "license": "MIT",
   "icon": "icon.png",
