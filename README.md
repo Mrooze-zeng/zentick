@@ -56,6 +56,11 @@
   </tbody>
 </table>
 
+### VS Code 扩展（左侧活动栏侧边栏 + 底部状态栏实时轮播与悬停行情表）
+> 支持 VS Code Marketplace 一键安装（`mrooze.zentick`），写代码时低打扰实时看盘
+
+![ZenTick for VS Code](docs/screenshots/vscode-extension.png)
+
 ## 核心特性
 
 ### 1. 桌面灵动悬浮胶囊（Floating Capsule）
