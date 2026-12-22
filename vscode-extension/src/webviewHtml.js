@@ -170,17 +170,42 @@ function colorOf(v) {
   return '#94a3b8';
 }
 
-function renderSparklineSvg(q, pts) {
+function getSessionMeta(market) {
+  if (market === 'CN') return { totalSlots: 241, labels: ['09:30', '11:30/13:00', '15:00'] };
+  if (market === 'HK') return { totalSlots: 331, labels: ['09:30', '12:00/13:00', '16:00'] };
+  return { totalSlots: 391, labels: ['09:30', '12:45', '16:00 ET'] };
+}
+
+function fmtTime(unixSec, market, isDaily) {
+  const tz = market === 'US' ? 'America/New_York' : 'Asia/Shanghai';
+  const d = new Date(unixSec * 1000);
+  if (isDaily) {
+    return new Intl.DateTimeFormat('zh-CN', { timeZone: tz, month: '2-digit', day: '2-digit' }).format(d).replace('/', '-');
+  }
+  return new Intl.DateTimeFormat('zh-CN', { timeZone: tz, hour: '2-digit', minute: '2-digit', hour12: false }).format(d);
+}
+
+function renderSparklineSvg(q, series) {
   const c = getColors();
   const stroke = q.changePct >= 0 ? c.up : c.down;
   const w = 44, h = 18;
-  const arr = Array.isArray(pts) && pts.length >= 2 ? pts : [q.open || q.prevClose || q.price, q.price];
-  const ref = q.prevClose > 0 ? q.prevClose : arr[0];
-  let minP = Math.min(...arr, ref), maxP = Math.max(...arr, ref);
+  const arr = Array.isArray(series) ? series : series && Array.isArray(series.prices) ? series.prices : null;
+  const progress = series && typeof series.progress === 'number' ? series.progress : 1;
+  if (!arr || arr.length < 2) {
+    const midY = (h / 2).toFixed(1);
+    return '<svg width="' + w + '" height="' + h + '" viewBox="0 0 ' + w + ' ' + h + '">' +
+      '<line x1="0" x2="' + w + '" y1="' + midY + '" y2="' + midY + '" stroke="#475569" stroke-width="0.7" stroke-dasharray="2 2" opacity="0.7"/>' +
+      '<circle cx="' + (w / 2) + '" cy="' + midY + '" r="1.4" fill="#64748b" opacity="0.7"/>' +
+      '</svg>';
+  }
+  const pts = progress < 1 && q.price > 0 ? [...arr.slice(0, -1), q.price] : arr;
+  const ref = q.prevClose > 0 ? q.prevClose : pts[0];
+  let minP = Math.min(...pts, ref), maxP = Math.max(...pts, ref);
   if (maxP - minP < 1e-6) { minP -= 0.01; maxP += 0.01; }
-  const toX = (i) => 1 + (i / Math.max(arr.length - 1, 1)) * (w - 2);
+  const drawW = (w - 2) * Math.max(0.08, Math.min(1, progress));
+  const toX = (i) => 1 + (i / Math.max(pts.length - 1, 1)) * drawW;
   const toY = (p) => 2 + ((maxP - p) / (maxP - minP)) * (h - 4);
-  const d = arr.map((p, i) => (i === 0 ? 'M' : 'L') + toX(i).toFixed(1) + ',' + toY(p).toFixed(1)).join(' ');
+  const d = pts.map((p, i) => (i === 0 ? 'M' : 'L') + toX(i).toFixed(1) + ',' + toY(p).toFixed(1)).join(' ');
   const refY = toY(ref).toFixed(1);
   return '<svg width="' + w + '" height="' + h + '" viewBox="0 0 ' + w + ' ' + h + '">' +
     '<line x1="0" x2="' + w + '" y1="' + refY + '" y2="' + refY + '" stroke="#475569" stroke-width="0.7" stroke-dasharray="2 2"/>' +
@@ -188,31 +213,54 @@ function renderSparklineSvg(q, pts) {
     '</svg>';
 }
 
-function renderMainChart(q, bars) {
+function renderMainChart(q, rawBars) {
   const c = getColors();
-  if (!bars || bars.length < 2) {
-    return '<div style="height:84px;display:flex;align-items:center;justify-content:center;color:#64748b;font-size:11px;">加载走势图...</div>';
+  if (!rawBars || rawBars.length < 2) {
+    return '<div style="height:98px;display:flex;align-items:center;justify-content:center;color:#64748b;font-size:11px;">加载走势图...</div>';
   }
+  const byTime = new Map();
+  for (const b of rawBars) {
+    if (Number.isFinite(b.time) && Number.isFinite(b.close) && b.close > 0) byTime.set(b.time, b);
+  }
+  const bars = Array.from(byTime.values()).sort((a, b) => a.time - b.time);
+  if (bars.length < 2) {
+    return '<div style="height:98px;display:flex;align-items:center;justify-content:center;color:#64748b;font-size:11px;">加载走势图...</div>';
+  }
+  const market = q ? q.market : 'HK';
+  const session = getSessionMeta(market);
+  const isIntraday = state.interval === 'intraday';
   const w = 320, h = 84, px = 2, py = 6;
   const closes = bars.map((b) => b.close);
+  const vwaps = isIntraday ? bars.map((b) => b.vwap).filter((v) => typeof v === 'number' && Number.isFinite(v) && v > 0) : [];
   const prev = q && q.prevClose > 0 ? q.prevClose : closes[0];
-  const all = state.interval === 'intraday' ? [...closes, prev] : closes;
+  const all = isIntraday ? [...closes, ...vwaps, prev] : closes;
   const minP = Math.min(...all), maxP = Math.max(...all);
   const span = Math.max(maxP - minP, maxP * 0.002, 0.01);
-  const toX = (i) => px + (i / Math.max(bars.length - 1, 1)) * (w - px * 2);
+  const denom = isIntraday ? Math.max(session.totalSlots - 1, bars.length - 1, 1) : Math.max(bars.length - 1, 1);
+  const toX = (i) => px + (i / denom) * (w - px * 2);
   const toY = (p) => py + ((maxP - p) / span) * (h - py * 2);
   const stroke = (q ? q.changePct : closes[closes.length - 1] - closes[0]) >= 0 ? c.up : c.down;
   const line = closes.map((p, i) => (i === 0 ? 'M' : 'L') + toX(i).toFixed(1) + ',' + toY(p).toFixed(1)).join(' ');
   const area = line + ' L' + toX(closes.length - 1).toFixed(1) + ',' + (h - py) + ' L' + toX(0).toFixed(1) + ',' + (h - py) + ' Z';
-  const refLine = state.interval === 'intraday'
+  const refLine = isIntraday
     ? '<line x1="0" x2="' + w + '" y1="' + toY(prev).toFixed(1) + '" y2="' + toY(prev).toFixed(1) + '" stroke="#475569" stroke-width="1" stroke-dasharray="3 3"/>'
     : '';
+  const vwapLine = isIntraday && vwaps.length === bars.length
+    ? '<path d="' + bars.map((b, i) => (i === 0 ? 'M' : 'L') + toX(i).toFixed(1) + ',' + toY(b.vwap).toFixed(1)).join(' ') + '" fill="none" stroke="#f59e0b" stroke-width="1.1" stroke-dasharray="3 2" vector-effect="non-scaling-stroke"/>'
+    : '';
+  const labels = isIntraday
+    ? session.labels
+    : [fmtTime(bars[0].time, market, state.interval === '1D'), fmtTime(bars[Math.floor(bars.length / 2)].time, market, state.interval === '1D'), fmtTime(bars[bars.length - 1].time, market, state.interval === '1D')];
   return '<svg class="chart-svg" viewBox="0 0 ' + w + ' ' + h + '" preserveAspectRatio="none">' +
     '<defs><linearGradient id="cg" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="' + stroke + '" stop-opacity="0.28"/><stop offset="100%" stop-color="' + stroke + '" stop-opacity="0.01"/></linearGradient></defs>' +
     refLine +
     '<path d="' + area + '" fill="url(#cg)"/>' +
     '<path d="' + line + '" fill="none" stroke="' + stroke + '" stroke-width="1.6" vector-effect="non-scaling-stroke"/>' +
-    '</svg>';
+    vwapLine +
+    '</svg>' +
+    '<div class="num" style="display:flex;justify-content:space-between;font-size:9px;color:#64748b;margin-top:2px;">' +
+    labels.map((l) => '<span>' + l + '</span>').join('') +
+    '</div>';
 }
 
 function render() {
@@ -373,6 +421,7 @@ function bindEvents() {
   document.querySelectorAll('[data-iv]').forEach((el) => {
     el.onclick = () => {
       state.interval = el.dataset.iv;
+      state.chartBars = [];
       vscode.postMessage({ type: 'selectChart', symbol: state.selectedSymbol, interval: state.interval });
       render();
     };
@@ -381,6 +430,7 @@ function bindEvents() {
     el.onclick = (e) => {
       if (e.target.closest('[data-pin]') || e.target.closest('[data-del]')) return;
       state.selectedSymbol = el.dataset.sym;
+      state.chartBars = [];
       vscode.postMessage({ type: 'selectChart', symbol: state.selectedSymbol, interval: state.interval });
       render();
     };

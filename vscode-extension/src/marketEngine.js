@@ -93,6 +93,62 @@ function parseDt(str, market) {
   return Number.isFinite(ms) ? Math.floor(ms / 1000) : Math.floor(Date.now() / 1000);
 }
 
+function getMarketClock(market, date = new Date()) {
+  const timeZone = market === 'US' ? 'America/New_York' : 'Asia/Shanghai';
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    weekday: 'short',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  }).formatToParts(date);
+  const get = (t) => parts.find((p) => p.type === t)?.value || '';
+  const hour = Number(get('hour')) % 24;
+  const minute = Number(get('minute'));
+  return {
+    dateStr: `${get('year')}-${get('month')}-${get('day')}`,
+    weekday: get('weekday'),
+    mins: hour * 60 + minute,
+  };
+}
+
+function isRegularTradingMinute(unixSec, market) {
+  const clock = getMarketClock(market, new Date(unixSec * 1000));
+  if (clock.weekday === 'Sat' || clock.weekday === 'Sun') return false;
+  if (market === 'CN') return (clock.mins >= 570 && clock.mins <= 690) || (clock.mins >= 780 && clock.mins <= 900);
+  if (market === 'HK') return (clock.mins >= 570 && clock.mins <= 720) || (clock.mins >= 780 && clock.mins <= 960);
+  return clock.mins >= 570 && clock.mins <= 960;
+}
+
+function latestIntradaySession(rawBars) {
+  if (!Array.isArray(rawBars) || rawBars.length === 0) return [];
+  const byTime = new Map();
+  for (const b of rawBars) {
+    if (Number.isFinite(b.time) && Number.isFinite(b.close) && b.close > 0) {
+      byTime.set(b.time, b);
+    }
+  }
+  const sorted = Array.from(byTime.values()).sort((a, b) => a.time - b.time);
+  if (sorted.length <= 2) return sorted;
+  let startIdx = 0;
+  for (let i = sorted.length - 1; i > 0; i--) {
+    if (sorted[i].time - sorted[i - 1].time > 7200) {
+      startIdx = i;
+      break;
+    }
+  }
+  return sorted.slice(startIdx);
+}
+
+function getSessionTotalSlots(market) {
+  if (market === 'CN') return 241;
+  if (market === 'HK') return 331;
+  return 391;
+}
+
 function buildChinaOverview(upCount, flatCount, downCount, totalTurnover, avgPct, source) {
   const upBoost = Math.max(-0.08, Math.min(0.12, avgPct * 0.04));
   const limitUp = Math.min(upCount, Math.max(8, Math.round(upCount * (0.024 + Math.max(0, upBoost)))));
@@ -410,7 +466,7 @@ class MarketEngine {
     if (interval === 'intraday') {
       const ext = meta.market === 'US' ? '&iscr=1' : '';
       const json = await fetchJson(
-        `https://push2his.eastmoney.com/api/qt/stock/trends2/get?secid=${encodeURIComponent(meta.secid)}&fields1=f1,f2,f3,f4,f5,f6,f7,f8,f9,f10,f11,f12,f13&fields2=f51,f52,f53,f54,f55,f56,f57,f58&ndays=1${ext}`,
+        `https://push2his.eastmoney.com/api/qt/stock/trends2/get?secid=${encodeURIComponent(meta.secid)}&fields1=f1,f2,f3,f4,f5,f6,f7,f8,f9,f10,f11,f12,f13&fields2=f51,f52,f53,f54,f55,f56,f57,f58&ndays=5${ext}`,
         'https://quote.eastmoney.com/'
       );
       const trends = json?.data?.trends;
@@ -420,8 +476,9 @@ class MarketEngine {
             const [dt, o, c, h, l, v, , vwap] = row.split(',');
             return { time: parseDt(dt, meta.market), open: Number(o), high: Number(h), low: Number(l), close: Number(c), volume: Number(v) || 0, vwap: Number(vwap) || Number(c) };
           })
-          .filter((b) => Number.isFinite(b.close) && b.close > 0);
-        if (bars.length >= 2) return save({ bars, source: 'eastmoney' });
+          .filter((b) => Number.isFinite(b.close) && b.close > 0 && isRegularTradingMinute(b.time, meta.market));
+        const session = latestIntradaySession(bars);
+        if (session.length >= 2) return save({ bars: session, source: 'eastmoney' });
       }
       const k1Json = await fetchJson(
         `https://push2his.eastmoney.com/api/qt/stock/kline/get?secid=${encodeURIComponent(meta.secid)}&fields1=f1,f2,f3,f4,f5,f6&fields2=f51,f52,f53,f54,f55,f56,f57,f58&klt=1&fqt=1&end=20500101&lmt=360`,
@@ -429,13 +486,23 @@ class MarketEngine {
       );
       const k1Rows = k1Json?.data?.klines;
       if (Array.isArray(k1Rows) && k1Rows.length >= 2) {
+        let cumPv = 0;
+        let cumV = 0;
         const bars = k1Rows
           .map((row) => {
             const [dt, o, c, h, l, v] = row.split(',');
-            return { time: parseDt(dt, meta.market), open: Number(o), high: Number(h), low: Number(l), close: Number(c), volume: Number(v) || 0 };
+            const close = Number(c);
+            const volume = Number(v) || 0;
+            return { time: parseDt(dt, meta.market), open: Number(o), high: Number(h), low: Number(l), close, volume };
           })
-          .filter((b) => Number.isFinite(b.close) && b.close > 0);
-        if (bars.length >= 2) return save({ bars, source: 'eastmoney' });
+          .filter((b) => Number.isFinite(b.close) && b.close > 0 && isRegularTradingMinute(b.time, meta.market));
+        const session = latestIntradaySession(bars).map((b) => {
+          const w = Math.max(b.volume, 1);
+          cumPv += b.close * w;
+          cumV += w;
+          return { ...b, vwap: Number((cumPv / cumV).toFixed(3)) };
+        });
+        if (session.length >= 2) return save({ bars: session, source: 'eastmoney' });
       }
     } else {
       const klt = interval === '5m' ? 5 : interval === '1W' ? 102 : 101;
@@ -465,6 +532,9 @@ class MarketEngine {
       if (Array.isArray(rows) && rows.length >= 2) {
         const rd = entry?.date || '';
         const dateStr = rd.length === 8 ? `${rd.slice(0, 4)}-${rd.slice(4, 6)}-${rd.slice(6, 8)}` : new Date().toISOString().slice(0, 10);
+        let prevCumVol = 0;
+        let cumPv = 0;
+        let cumV = 0;
         const bars = [];
         for (const row of rows) {
           const parts = row.trim().split(/\s+/);
@@ -472,9 +542,17 @@ class MarketEngine {
           const price = Number(parts[1]);
           if (!Number.isFinite(price) || price <= 0) continue;
           const time = parseDt(`${dateStr} ${parts[0].slice(0, 2)}:${parts[0].slice(2, 4)}`, meta.market);
-          bars.push({ time, open: price, high: price, low: price, close: price, volume: Number(parts[2]) || 0, vwap: price });
+          if (!isRegularTradingMinute(time, meta.market)) continue;
+          const cumVol = Number(parts[2]) || 0;
+          const volume = Math.max(0, cumVol - prevCumVol);
+          prevCumVol = cumVol;
+          const w = Math.max(volume, 1);
+          cumPv += price * w;
+          cumV += w;
+          bars.push({ time, open: price, high: price, low: price, close: price, volume, vwap: Number((cumPv / cumV).toFixed(3)) });
         }
-        if (bars.length >= 2) return save({ bars, source: 'tencent' });
+        const session = latestIntradaySession(bars);
+        if (session.length >= 2) return save({ bars: session, source: 'tencent' });
       }
     } else if (interval === '1D' || interval === '1W') {
       const period = interval === '1W' ? 'week' : 'day';
@@ -493,7 +571,7 @@ class MarketEngine {
 
     // 3. Yahoo fallback
     const yIv = interval === 'intraday' ? '1m' : interval === '5m' ? '5m' : interval === '1W' ? '1wk' : '1d';
-    const yRange = interval === 'intraday' ? '1d' : interval === '5m' ? '5d' : interval === '1W' ? '1y' : '3mo';
+    const yRange = interval === 'intraday' ? '5d' : interval === '5m' ? '5d' : interval === '1W' ? '1y' : '3mo';
     const yJson = await fetchJson(`https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(meta.yahooSymbol)}?interval=${yIv}&range=${yRange}`);
     const res0 = yJson?.chart?.result?.[0];
     const ts = res0?.timestamp;
@@ -502,9 +580,11 @@ class MarketEngine {
       const bars = [];
       for (let i = 0; i < ts.length; i++) {
         const c = q0.close[i];
+        const t = ts[i];
         if (typeof c === 'number' && Number.isFinite(c) && c > 0) {
+          if (interval === 'intraday' && !isRegularTradingMinute(t, meta.market)) continue;
           bars.push({
-            time: ts[i],
+            time: t,
             open: typeof q0.open?.[i] === 'number' ? q0.open[i] : c,
             high: typeof q0.high?.[i] === 'number' ? q0.high[i] : c,
             low: typeof q0.low?.[i] === 'number' ? q0.low[i] : c,
@@ -513,7 +593,19 @@ class MarketEngine {
           });
         }
       }
-      if (bars.length >= 2) return save({ bars, source: 'yahoo' });
+      if (interval === 'intraday') {
+        let cumPv = 0;
+        let cumV = 0;
+        const session = latestIntradaySession(bars).map((b) => {
+          const w = Math.max(b.volume, 1);
+          cumPv += b.close * w;
+          cumV += w;
+          return { ...b, vwap: Number((cumPv / cumV).toFixed(3)) };
+        });
+        if (session.length >= 2) return save({ bars: session, source: 'yahoo' });
+      } else if (bars.length >= 2) {
+        return save({ bars, source: 'yahoo' });
+      }
     }
 
     return save({ bars: [], source: 'simulated' });
@@ -583,4 +675,4 @@ class MarketEngine {
   }
 }
 
-module.exports = { MarketEngine };
+module.exports = { MarketEngine, getSessionTotalSlots };

@@ -1,7 +1,7 @@
 'use strict';
 
 const vscode = require('vscode');
-const { MarketEngine } = require('./marketEngine');
+const { MarketEngine, getSessionTotalSlots } = require('./marketEngine');
 const { getWebviewHtml } = require('./webviewHtml');
 
 const PREFS_KEY = 'zentick.prefs';
@@ -137,7 +137,11 @@ function activate(context) {
         batch.map(async (q) => {
           const res = await engine.fetchKlines(q.symbol, 'intraday');
           if (res.source !== 'simulated' && res.bars && res.bars.length >= 2) {
-            sparklines[q.symbol] = downsampleMinMax(res.bars, 16);
+            const totalSlots = getSessionTotalSlots(q.market);
+            sparklines[q.symbol] = {
+              prices: downsampleMinMax(res.bars, 16),
+              progress: Math.max(0.08, Math.min(1, res.bars.length / totalSlots)),
+            };
           }
         })
       );
@@ -153,6 +157,9 @@ function activate(context) {
       await engine.syncAll();
       updateStatusBar();
       postSnapshot();
+      if (webviewView && webviewView.visible) {
+        void refreshChart(selectedSymbol, selectedInterval);
+      }
     } finally {
       syncing = false;
     }
