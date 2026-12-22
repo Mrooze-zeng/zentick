@@ -34,7 +34,7 @@ use crate::models::WidgetAnimEvent;
 use crate::models::{KlineResponse, Quote, SearchResult, SnapshotPayload, StockDetailPayload};
 
 #[cfg(desktop)]
-const COLLAPSED_W: f64 = 264.0;
+const COLLAPSED_W: f64 = 272.0;
 #[cfg(desktop)]
 const COLLAPSED_H: f64 = 38.0;
 #[cfg(desktop)]
@@ -848,7 +848,7 @@ pub fn run() {
                         }
                         tokio::time::sleep(Duration::from_millis(60)).await;
 
-                        let (expanded, locked, collapsing, last_resize) = {
+                        let (expanded, locked, collapsing, last_resize, last_move) = {
                             let st = handle_hover.state::<AppState>();
                             let mut c = st.widget_ctrl.lock().unwrap();
                             if c.pos_dirty && c.last_move.elapsed() >= Duration::from_millis(400) {
@@ -857,7 +857,7 @@ pub fn run() {
                                 }
                                 c.pos_dirty = false;
                             }
-                            (c.expanded, c.locked, c.collapsing, c.last_resize)
+                            (c.expanded, c.locked, c.collapsing, c.last_resize, c.last_move)
                         };
                         if collapsing || last_resize.elapsed() < Duration::from_millis(320) {
                             continue;
@@ -877,11 +877,25 @@ pub fn run() {
                         };
 
                         let scale = win.scale_factor().unwrap_or(1.0);
-                        let pad = (if expanded { 14.0 } else { 4.0 }) * scale;
-                        let is_inside = cursor.x >= pos.x as f64 - pad
-                            && cursor.x <= (pos.x as f64 + size.width as f64) + pad
-                            && cursor.y >= pos.y as f64 - pad
-                            && cursor.y <= (pos.y as f64 + size.height as f64) + pad;
+                        let is_inside = if expanded {
+                            let pad = 14.0 * scale;
+                            cursor.x >= pos.x as f64 - pad
+                                && cursor.x <= (pos.x as f64 + size.width as f64) + pad
+                                && cursor.y >= pos.y as f64 - pad
+                                && cursor.y <= (pos.y as f64 + size.height as f64) + pad
+                        } else {
+                            // When collapsed, ONLY hovering over the stock content area (to the right of
+                            // the 34px drag handle and inside the capsule rim) triggers expansion.
+                            // Hovering the left drag handle or outer rim lets the user freely drag the capsule.
+                            let left_drag_zone = 34.0 * scale;
+                            let rim_x = 10.0 * scale;
+                            let rim_y = 6.0 * scale;
+                            last_move.elapsed() >= Duration::from_millis(500)
+                                && cursor.x >= pos.x as f64 + left_drag_zone
+                                && cursor.x <= (pos.x as f64 + size.width as f64) - rim_x
+                                && cursor.y >= pos.y as f64 + rim_y
+                                && cursor.y <= (pos.y as f64 + size.height as f64) - rim_y
+                        };
 
                         if is_inside {
                             outside_since = None;

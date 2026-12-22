@@ -420,69 +420,81 @@ export const DesktopWidget: React.FC<DesktopWidgetProps> = ({ onExitWebPreview }
         navigator.userAgent.includes('Macintosh') ||
         navigator.userAgent.includes('Mac OS')));
 
-  // Collapsed capsule: scrolls real-time stock quotes (priority stocks first)
+  // Collapsed capsule: left drag zone & rim move the capsule; hovering/clicking stock content expands panel
   if (!expanded) {
     const tickerCls = currentTicker
       ? getChangeTextClass(currentTicker.changePct, colorScheme)
       : 'text-slate-300';
     return (
       <div
-        onMouseEnter={handleMouseEnter}
-        onMouseLeave={handleMouseLeave}
-        onClick={() => syncWindowExpanded(true)}
-        className={`${
-          isDesktop ? 'w-full h-full' : 'w-[268px] h-[38px]'
-        } flex items-center justify-center select-none ${
+        data-tauri-drag-region
+        onMouseDown={(e) => {
+          if ((e.target as HTMLElement).closest('[data-capsule-stock]')) return;
+          desktopBridge.startDragging();
+        }}
+        className={`widget-drag ${
+          isDesktop ? 'w-full h-full' : 'w-[276px] h-[38px]'
+        } flex items-center justify-center select-none cursor-grab active:cursor-grabbing ${
           supportsTransparentPill ? 'p-[3px] bg-transparent' : 'bg-[#0f1522]'
         }`}
       >
         <div
+          data-tauri-drag-region
           className={`animate-pill-appear w-full h-full ${
             supportsTransparentPill
               ? 'rounded-full bg-[#0f1522]/92 backdrop-blur-md'
               : 'rounded-none bg-[#0f1522]'
-          } hover:bg-[#162033] border border-sky-400/45 flex items-center justify-between gap-1.5 px-2.5 cursor-pointer transition-colors overflow-hidden`}
+          } hover:bg-[#162033] border border-sky-400/45 flex items-center justify-between gap-1 pl-2 pr-2.5 transition-colors overflow-hidden`}
         >
           <span
             data-tauri-drag-region
-            className="widget-drag text-slate-500 hover:text-slate-300 cursor-grab active:cursor-grabbing flex items-center shrink-0"
-            title="按住拖动位置"
+            className="widget-drag w-6 h-full text-slate-400 hover:text-slate-200 cursor-grab active:cursor-grabbing flex items-center justify-center shrink-0 border-r border-slate-700/60 pr-1"
+            title="按住拖动胶囊位置"
             onMouseDown={(e) => {
               e.stopPropagation();
               desktopBridge.startDragging();
             }}
             onClick={(e) => e.stopPropagation()}
           >
-            <GripHorizontal className="w-3 h-3" />
+            <GripHorizontal className="w-3.5 h-3.5" />
           </span>
 
-          {currentTicker ? (
-            <div
-              key={currentTicker.symbol}
-              className="animate-ticker-in flex-1 min-w-0 flex items-center justify-between gap-1.5 tabular-nums"
-            >
-              <span className="text-[11px] font-medium text-slate-200 truncate">
-                {currentTicker.name}
-              </span>
-              <Sparkline
-                quote={currentTicker}
-                series={sparklines[currentTicker.symbol]}
-                colorScheme={colorScheme}
-                width={38}
-                height={16}
-              />
-              <div className="flex items-center gap-1 shrink-0">
-                <span className={`text-[11px] font-bold ${tickerCls}`}>
-                  {formatPrice(currentTicker.price, currentTicker.market)}
+          <div
+            data-capsule-stock
+            onMouseEnter={handleMouseEnter}
+            onMouseLeave={handleMouseLeave}
+            onClick={() => syncWindowExpanded(true)}
+            title="悬停或点击展开实时行情"
+            className="widget-no-drag flex-1 min-w-0 h-full flex items-center pl-1 cursor-pointer"
+          >
+            {currentTicker ? (
+              <div
+                key={currentTicker.symbol}
+                className="animate-ticker-in flex-1 min-w-0 flex items-center justify-between gap-1.5 tabular-nums"
+              >
+                <span className="text-[11px] font-medium text-slate-200 truncate">
+                  {currentTicker.name}
                 </span>
-                <span className={`text-[10px] font-semibold ${tickerCls}`}>
-                  {formatPct(currentTicker.changePct)}
-                </span>
+                <Sparkline
+                  quote={currentTicker}
+                  series={sparklines[currentTicker.symbol]}
+                  colorScheme={colorScheme}
+                  width={38}
+                  height={16}
+                />
+                <div className="flex items-center gap-1 shrink-0">
+                  <span className={`text-[11px] font-bold ${tickerCls}`}>
+                    {formatPrice(currentTicker.price, currentTicker.market)}
+                  </span>
+                  <span className={`text-[10px] font-semibold ${tickerCls}`}>
+                    {formatPct(currentTicker.changePct)}
+                  </span>
+                </div>
               </div>
-            </div>
-          ) : (
-            <span className="flex-1 text-[11px] text-slate-400 truncate">加载行情...</span>
-          )}
+            ) : (
+              <span className="flex-1 text-[11px] text-slate-400 truncate">加载行情...</span>
+            )}
+          </div>
         </div>
       </div>
     );
